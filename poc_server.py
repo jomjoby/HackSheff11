@@ -21,7 +21,7 @@ def load_env(path=".env"):
 
 load_env()
 ELEVEN_KEY = os.environ.get("API_KEY", "")
-ELEVEN_VOICE = os.environ.get("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")  # default voice
+ELEVEN_VOICE = os.environ.get("ELEVENLABS_VOICE_ID", "fATgBRI8wg5KkDFg8vBd")  # default voice
 ELEVEN_MODEL = os.environ.get("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")  # low latency
 
 HTML = b"""<!DOCTYPE html>
