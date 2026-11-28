@@ -15,6 +15,8 @@ Open: http://<board-ip>:8000
 import glob
 import json
 import os
+import platform
+import subprocess
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +33,10 @@ SYSTEM_PROMPT = os.environ.get(
     "SYSTEM_PROMPT", "You are a helpful assistant. Keep answers short and clear."
 )
 
-# USB vendor IDs used by Arduino boards.
+# Name to look for in Device Manager (case-insensitive, partial match is fine).
+ARDUINO_NAME = os.environ.get("ARDUINO_NAME", "Arduino UNO Q")
+
+# USB vendor IDs used by Arduino boards (used when running on Linux).
 ARDUINO_VENDORS = {"2341", "2a03"}
 
 INDEX = Path(__file__).with_name("index.html")
@@ -45,7 +50,37 @@ def read_text(path):
 
 
 def find_arduinos():
-    """Return a list of Arduino boards currently plugged in over USB."""
+    """Return the names of Arduino boards that are currently plugged in."""
+    if platform.system() == "Windows":
+        return find_arduinos_windows()
+    return find_arduinos_linux()
+
+
+def find_arduinos_windows():
+    """Ask Windows (the same list Device Manager shows) for matching devices."""
+    # -PresentOnly skips devices Device Manager remembers but that are unplugged.
+    # Single quotes inside the filter are removed so the name can't break the command.
+    name = ARDUINO_NAME.replace("'", "")
+    script = (
+        "Get-PnpDevice -PresentOnly | "
+        f"Where-Object {{ $_.FriendlyName -like '*{name}*' }} | "
+        "ForEach-Object { $_.FriendlyName }"
+    )
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return sorted({line.strip() for line in out.splitlines() if line.strip()})
+
+
+def find_arduinos_linux():
+    """Linux (including the board itself): look for Arduino USB vendor IDs."""
     boards = []
     for dev in glob.glob("/sys/bus/usb/devices/*"):
         if read_text(f"{dev}/idVendor").lower() in ARDUINO_VENDORS:
