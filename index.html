@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UNO Q Assistant</title>
+<style>
+  body { max-width: 640px; margin: 2rem auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; color: #222; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1rem; margin: 1.5rem 0 0.5rem; }
+  .status { display: flex; gap: 1.5rem; flex-wrap: wrap; color: #555; font-size: 0.9rem; }
+  .dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #bbb; margin-right: 0.4rem; }
+  .ok .dot { background: #2a9d4b; }
+  .bad .dot { background: #d64545; }
+  textarea { width: 100%; height: 6rem; padding: 0.5rem; font: inherit; box-sizing: border-box; }
+  button { font: inherit; padding: 0.4rem 1rem; margin-top: 0.5rem; }
+  #answer { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 5rem; padding: 0.5rem; border: 1px solid #ccc; }
+  #answer.error { color: #d64545; }
+</style>
+</head>
+<body>
+  <h1>UNO Q Assistant</h1>
+
+  <div class="status">
+    <span id="arduino"><span class="dot"></span><span class="label">Arduino: checking…</span></span>
+    <span id="model"><span class="dot"></span><span class="label">Model: checking…</span></span>
+  </div>
+
+  <h2>Your question</h2>
+  <textarea id="prompt" placeholder="Ask the model on your board…"></textarea>
+  <button id="send">Ask</button>
+  <button id="stop" hidden>Stop</button>
+
+  <h2>Answer</h2>
+  <div id="answer">The answer will appear here.</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  let controller = null;
+
+  function setStatus(id, state, text) {
+    const el = $(id);
+    el.className = state;
+    el.querySelector(".label").textContent = text;
+  }
+
+  // The Arduino check is separate from the model check, so one never affects the other.
+  async function checkArduino() {
+    try {
+      const s = await (await fetch("/api/arduino")).json();
+      setStatus("arduino", s.connected ? "ok" : "bad",
+        s.connected ? "Arduino connected (" + s.boards.join(", ") + ")" : "Arduino not connected");
+    } catch {
+      setStatus("arduino", "bad", "Arduino: server unreachable");
+    }
+  }
+
+  async function checkModel() {
+    try {
+      const s = await (await fetch("/api/model")).json();
+      if (!s.online) setStatus("model", "bad", "Model offline");
+      else if (!s.installed) setStatus("model", "bad", s.model + " not installed");
+      else setStatus("model", "ok", "Model: " + s.model);
+    } catch {
+      setStatus("model", "bad", "Model: server unreachable");
+    }
+  }
+
+  async function ask() {
+    const prompt = $("prompt").value.trim();
+    if (!prompt) return;
+
+    const answer = $("answer");
+    controller = new AbortController();
+    answer.className = "";
+    answer.textContent = "";
+    $("send").disabled = true;
+    $("stop").hidden = false;
+
+    try {
+      const res = await fetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt }),
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Something went wrong.");
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        answer.textContent += decoder.decode(value, { stream: true });
+      }
+    } catch (e) {
+      if (e.name !== "AbortError") {
+        answer.className = "error";
+        answer.textContent = e.message;
+      }
+    } finally {
+      $("send").disabled = false;
+      $("stop").hidden = true;
+      controller = null;
+      checkModel();
+    }
+  }
+
+  $("send").addEventListener("click", ask);
+  $("stop").addEventListener("click", () => controller && controller.abort());
+  $("prompt").addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") ask();
+  });
+
+  checkArduino();
+  checkModel();
+  setInterval(checkArduino, 3000); // refresh so plugging in or unplugging shows up
+</script>
+</body>
+</html>
