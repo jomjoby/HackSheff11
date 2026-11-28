@@ -89,6 +89,9 @@ def find_arduinos_windows():
 
 def find_arduinos_linux():
     """Linux (including the board itself): look for Arduino USB vendor IDs."""
+    # Running on the UNO Q itself? Then the board is obviously connected.
+    if "uno q" in read_text("/proc/device-tree/model").lower() or os.path.exists("/home/arduino"):
+        return ["Arduino UNO Q (this board)"]
     boards = []
     for dev in glob.glob("/sys/bus/usb/devices/*"):
         if read_text(f"{dev}/idVendor").lower() in ARDUINO_VENDORS:
