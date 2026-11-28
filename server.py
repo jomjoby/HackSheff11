@@ -28,9 +28,17 @@ BACKEND = os.environ.get("BACKEND", "llamacpp").lower()  # "llamacpp" or "ollama
 LLM_URL = os.environ.get(
     "LLM_URL", "http://127.0.0.1:11434" if BACKEND == "ollama" else "http://127.0.0.1:8080"
 )
-MODEL = os.environ.get("MODEL", "qwen2.5-1.5b-instruct")  # name shown in the UI / Ollama tag
+MODEL = os.environ.get("MODEL", "qwen3.5-0.8b")  # name shown in the UI / Ollama tag
 SYSTEM_PROMPT = os.environ.get(
-    "SYSTEM_PROMPT", "You are a helpful assistant. Keep answers short and clear."
+    "SYSTEM_PROMPT",
+    "You are a supportive lecturer marking a student's explanation of a topic. "
+    "If NOTES are given, judge facts only against the notes. "
+    "Reply in exactly this format and keep each line short:\n"
+    "Covered: <main ideas they explained correctly>\n"
+    "Missed: <important ideas they left out>\n"
+    "Mistakes: <anything they said that is wrong, or None>\n"
+    "Teaching: <one sentence on how clearly they explained it>\n"
+    "Tip: <one short tip to improve>",
 )
 
 # Name to look for in Device Manager (case-insensitive, partial match is fine).
@@ -104,19 +112,22 @@ def model_status():
         return {"online": False, "model": MODEL, "installed": False}
 
 
-def open_stream(prompt):
+def open_stream(prompt, notes=""):
     """Start a streaming request to the backend and return the response."""
     if BACKEND == "ollama":
         url = f"{LLM_URL}/api/generate"
         payload = {"model": MODEL, "system": SYSTEM_PROMPT, "prompt": prompt, "stream": True}
     else:
         url = f"{LLM_URL}/v1/chat/completions"
+        user_msg = f"NOTES:\n{notes}\n\nSTUDENT'S EXPLANATION:\n{prompt}" if notes else f"STUDENT'S EXPLANATION:\n{prompt}"
         payload = {
             "model": MODEL,
             "stream": True,
+            "max_tokens": 200,
+            "chat_template_kwargs": {"enable_thinking": False},
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
+                {"role": "user", "content": user_msg},
             ],
         }
     req = urllib.request.Request(
@@ -185,14 +196,16 @@ class Handler(BaseHTTPRequestHandler):
     def _ask(self):
         try:
             length = int(self.headers.get("Content-Length", 0))
-            prompt = (json.loads(self.rfile.read(length) or b"{}").get("prompt") or "").strip()
+            body = json.loads(self.rfile.read(length) or b"{}")
+            prompt = (body.get("prompt") or "").strip()
+            notes = (body.get("notes") or "").strip()
         except Exception:
             return self._json(400, {"error": "Invalid request."})
         if not prompt:
-            return self._json(400, {"error": "Type a question first."})
+            return self._json(400, {"error": "Type your explanation first."})
 
         try:
-            upstream = open_stream(prompt)
+            upstream = open_stream(prompt, notes)
         except urllib.error.HTTPError as e:
             if e.code == 404 and BACKEND == "ollama":
                 return self._json(502, {"error": f"Model not installed. Run: ollama pull {MODEL}"})
