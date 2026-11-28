@@ -4,92 +4,266 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pocket Professor</title>
-<link rel="icon" type="image/x-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
 <style>
-  body { max-width: 640px; margin: 2rem auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; overflow: hidden; color: white; background-color: #000000; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 304 304' width='304' height='304'%3E%3Cpath fill='%2351fcb2' fill-opacity='0.4' d='M44.1 224a5 5 0 1 1 0 2H0v-2h44.1zm160 48a5 5 0 1 1 0 2H82v-2h122.1zm57.8-46a5 5 0 1 1 0-2H304v2h-42.1zm0 16a5 5 0 1 1 0-2H304v2h-42.1zm6.2-114a5 5 0 1 1 0 2h-86.2a5 5 0 1 1 0-2h86.2zm-256-48a5 5 0 1 1 0 2H0v-2h12.1zm185.8 34a5 5 0 1 1 0-2h86.2a5 5 0 1 1 0 2h-86.2zM258 12.1a5 5 0 1 1-2 0V0h2v12.1zm-64 208a5 5 0 1 1-2 0v-54.2a5 5 0 1 1 2 0v54.2zm48-198.2V80h62v2h-64V21.9a5 5 0 1 1 2 0zm16 16V64h46v2h-48V37.9a5 5 0 1 1 2 0zm-128 96V208h16v12.1a5 5 0 1 1-2 0V210h-16v-76.1a5 5 0 1 1 2 0zm-5.9-21.9a5 5 0 1 1 0 2H114v48H85.9a5 5 0 1 1 0-2H112v-48h12.1zm-6.2 130a5 5 0 1 1 0-2H176v-74.1a5 5 0 1 1 2 0V242h-60.1zm-16-64a5 5 0 1 1 0-2H114v48h10.1a5 5 0 1 1 0 2H112v-48h-10.1zM66 284.1a5 5 0 1 1-2 0V274H50v30h-2v-32h18v12.1zM236.1 176a5 5 0 1 1 0 2H226v94h48v32h-2v-30h-48v-98h12.1zm25.8-30a5 5 0 1 1 0-2H274v44.1a5 5 0 1 1-2 0V146h-10.1zm-64 96a5 5 0 1 1 0-2H208v-80h16v-14h-42.1a5 5 0 1 1 0-2H226v18h-16v80h-12.1zm86.2-210a5 5 0 1 1 0 2H272V0h2v32h10.1zM98 101.9V146H53.9a5 5 0 1 1 0-2H96v-42.1a5 5 0 1 1 2 0zM53.9 34a5 5 0 1 1 0-2H80V0h2v34H53.9zm60.1 3.9V66H82v64H69.9a5 5 0 1 1 0-2H80V64h32V37.9a5 5 0 1 1 2 0zM101.9 82a5 5 0 1 1 0-2H128V37.9a5 5 0 1 1 2 0V82h-28.1zm16-64a5 5 0 1 1 0-2H146v44.1a5 5 0 1 1-2 0V18h-26.1zm102.2 270a5 5 0 1 1 0 2H98v14h-2v-16h124.1zM242 149.9V160h16v34h-16v62h48v48h-2v-46h-48v-66h16v-30h-16v-12.1a5 5 0 1 1 2 0zM53.9 18a5 5 0 1 1 0-2H64V2H48V0h18v18H53.9zm112 32a5 5 0 1 1 0-2H192V0h50v2h-48v48h-28.1zm-48-48a5 5 0 0 1-9.8-2h2.07a3 3 0 1 0 5.66 0H178v34h-18V21.9a5 5 0 1 1 2 0V32h14V2h-58.1zm0 96a5 5 0 1 1 0-2H137l32-32h39V21.9a5 5 0 1 1 2 0V66h-40.17l-32 32H117.9zm28.1 90.1a5 5 0 1 1-2 0v-76.51L175.59 80H224V21.9a5 5 0 1 1 2 0V82h-49.59L146 112.41v75.69zm16 32a5 5 0 1 1-2 0v-99.51L184.59 96H300.1a5 5 0 0 1 3.9-3.9v2.07a3 3 0 0 0 0 5.66v2.07a5 5 0 0 1-3.9-3.9H185.41L162 121.41v98.69zm-144-64a5 5 0 1 1-2 0v-3.51l48-48V48h32V0h2v50H66v55.41l-48 48v2.69zM50 53.9v43.51l-48 48V208h26.1a5 5 0 1 1 0 2H0v-65.41l48-48V53.9a5 5 0 1 1 2 0zm-16 16V89.41l-34 34v-2.82l32-32V69.9a5 5 0 1 1 2 0zM12.1 32a5 5 0 1 1 0 2H9.41L0 43.41V40.6L8.59 32h3.51zm265.8 18a5 5 0 1 1 0-2h18.69l7.41-7.41v2.82L297.41 50H277.9zm-16 160a5 5 0 1 1 0-2H288v-71.41l16-16v2.82l-14 14V210h-28.1zm-208 32a5 5 0 1 1 0-2H64v-22.59L40.59 194H21.9a5 5 0 1 1 0-2H41.41L66 216.59V242H53.9zm150.2 14a5 5 0 1 1 0 2H96v-56.6L56.6 162H37.9a5 5 0 1 1 0-2h19.5L98 200.6V256h106.1zm-150.2 2a5 5 0 1 1 0-2H80v-46.59L48.59 178H21.9a5 5 0 1 1 0-2H49.41L82 208.59V258H53.9zM34 39.8v1.61L9.41 66H0v-2h8.59L32 40.59V0h2v39.8zM2 300.1a5 5 0 0 1 3.9 3.9H3.83A3 3 0 0 0 0 302.17V256h18v48h-2v-46H2v42.1zM34 241v63h-2v-62H0v-2h34v1zM17 18H0v-2h16V0h2v18h-1zm273-2h14v2h-16V0h2v16zm-32 273v15h-2v-14h-14v14h-2v-16h18v1zM0 92.1A5.02 5.02 0 0 1 6 97a5 5 0 0 1-6 4.9v-2.07a3 3 0 1 0 0-5.66V92.1zM80 272h2v32h-2v-32zm37.9 32h-2.07a3 3 0 0 0-5.66 0h-2.07a5 5 0 0 1 9.8 0zM5.9 0A5.02 5.02 0 0 1 0 5.9V3.83A3 3 0 0 0 3.83 0H5.9zm294.2 0h2.07A3 3 0 0 0 304 3.83V5.9a5 5 0 0 1-3.9-5.9zm3.9 300.1v2.07a3 3 0 0 0-1.83 1.83h-2.07a5 5 0 0 1 3.9-3.9zM97 100a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-48 32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm32 48a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm32-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0-32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm32 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16-64a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 96a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16-144a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16-32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-96 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16-32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm96 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16-64a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-32 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM49 36a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-32 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm32 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM33 68a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16-48a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 240a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16-64a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16-32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm80-176a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm32 48a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0-32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm112 176a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm-16 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM17 180a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm0-32a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM17 84a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm32 64a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm16-16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'%3E%3C/path%3E%3C/svg%3E");}
-  h1 { font-size: 2rem; justify-content: center; display: flex;}
-  h2 { font-size: 1rem; margin: 1.5rem 0 0.5rem; }
-  .binary{position: absolute; top: 0; left: 300px; z-index: -1; -webkit-animation-duration: 1s; writing-mode: vertical-rl; text-orientation: sideways; color: rgb(255, 215, 247); text-shadow: 0 0 10px #c6bfd8;}
-  .status { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: 0.9rem; justify-content: center;}
-  .dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #bbb; margin-right: 0.4rem; }
-  .ok .dot { background: #2a9d4b; }
-  .bad .dot { background: #d64545; }
-  textarea { width: 100%; height: 6rem; padding: 0.5rem; font: inherit; box-sizing: border-box; border: 1px solid black;}
-  button { font: inherit; padding: 0.4rem 1rem; margin-top: 0.5rem; background-color: black; color: green; border: 1px solid green;}
-  #answer { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 5rem; padding: 0.5rem; background-color: white; color: black; border: 1px solid black;}
-  #answer.error { color: #d64545; }
-  #content {background-color: #000000; padding: 50px; border: 2px solid green;}
-  #work{ font: inherit; padding: 0.4rem 1rem; margin-top: 0.5rem; background-color: black; color: green; border: 1px solid green;}
+  /* Three colours: paper, ink, red pen */
+  :root {
+    --paper: #f3efe6;
+    --ink: #22272b;
+    --pen: #b83a2b;
+    --ink-soft: rgba(34, 39, 43, .6);
+    --rule: rgba(34, 39, 43, .14);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .page { max-width: 760px; margin: 0 auto; padding: 40px 24px 56px; }
+
+  h1, h2 { font-family: Georgia, "Times New Roman", serif; font-weight: normal; margin: 0; }
+  h1 { font-size: 2.1rem; }
+  h2 { font-size: 1.25rem; margin-bottom: 10px; }
+
+  /* Header */
+  header { display: flex; align-items: center; gap: 16px; padding-bottom: 18px; border-bottom: 2px solid var(--ink); }
+  header p { margin: 2px 0 0; color: var(--ink-soft); }
+  .status { margin: 10px 0 32px; font-size: .85rem; color: var(--ink-soft); }
+  .status span + span::before { content: "·"; margin: 0 8px; }
+  .status .bad { color: var(--pen); }
+
+  /* Small line-drawn face */
+  .face { width: 46px; height: 46px; border: 2px solid var(--ink); border-radius: 50%; position: relative; flex-shrink: 0; }
+  .face .eye { position: absolute; top: 14px; width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
+  .face .eye.l { left: 13px; } .face .eye.r { right: 13px; }
+  .face .mouth { position: absolute; left: 50%; bottom: 9px; width: 18px; height: 8px;
+                 border: 2px solid var(--ink); border-top: 0; border-radius: 0 0 12px 12px;
+                 transform: translateX(-50%); }
+  .face.speaking .mouth { animation: talk .22s infinite alternate; }
+  @keyframes talk { from { height: 8px; } to { height: 11px; background: var(--ink); } }
+
+  /* Form */
+  section { margin-bottom: 36px; }
+  label { display: block; font-family: Georgia, serif; font-size: 1.15rem; margin-bottom: 6px; }
+  .note { font-size: .85rem; color: var(--ink-soft); margin: -2px 0 8px; }
+  textarea {
+    width: 100%; min-height: 120px; resize: vertical; padding: 12px 14px;
+    border: 1px solid var(--rule); border-radius: 4px; background: #fbf9f4;
+    color: var(--ink); font: inherit;
+  }
+  textarea:focus { outline: none; border-color: var(--ink); }
+  #notes { min-height: 90px; }
+  #notes-info.bad { color: var(--pen); }
+  .file-link { background: none; border: 0; padding: 0; font: inherit; font-size: .85rem; color: var(--ink);
+               text-decoration: underline; cursor: pointer; }
+  .gap { margin-top: 22px; }
+
+  .actions { display: flex; align-items: center; gap: 14px; margin-top: 16px; flex-wrap: wrap; }
+  button.main { background: var(--ink); color: var(--paper); border: 0; border-radius: 4px; padding: 10px 22px;
+                font: inherit; font-weight: 600; cursor: pointer; }
+  button.main:hover { background: #000; }
+  button.main:disabled { opacity: .45; cursor: default; }
+  button.plain { background: none; border: 1px solid var(--ink); border-radius: 4px; padding: 9px 18px;
+                 font: inherit; color: var(--ink); cursor: pointer; }
+  .check { margin: 0 0 0 auto; font-family: inherit; font-size: .9rem; color: var(--ink-soft); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .check input { accent-color: var(--ink); }
+
+  /* Marked work */
+  .marked { border-top: 2px solid var(--ink); padding-top: 22px; display: grid; grid-template-columns: 1fr 120px; gap: 24px; }
+  .score { text-align: center; }
+  .ring { width: 104px; height: 104px; margin: 0 auto; border: 3px solid var(--pen); border-radius: 50%;
+          display: flex; align-items: center; justify-content: center; transform: rotate(-6deg); color: var(--pen);
+          font-family: Georgia, serif; }
+  .ring .num { font-size: 2.6rem; line-height: 1; }
+  .ring .of { font-size: 1rem; margin-left: 2px; align-self: flex-end; margin-bottom: 26px; }
+  .score.empty .ring { border-color: var(--rule); color: var(--ink-soft); }
+  .score .cap { font-size: .85rem; color: var(--ink-soft); margin-top: 8px; }
+
+  #feedback { min-height: 110px; }
+  #feedback .wait { color: var(--ink-soft); font-style: italic; }
+  #feedback .line { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+  #feedback .line:last-child { border-bottom: 0; }
+  #feedback .k { font-family: Georgia, serif; font-style: italic; color: var(--pen); margin-right: 6px; }
+  #feedback .raw { white-space: pre-wrap; }
+  #feedback.error { color: var(--pen); }
+
+  footer { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--rule); font-size: .82rem; color: var(--ink-soft); }
+
+  @media (max-width: 600px) {
+    .marked { grid-template-columns: 1fr; }
+    .score { order: -1; }
+    .check { margin-left: 0; }
+  }
 </style>
 </head>
 <body>
+<div class="page">
 
-  <div id="content">
-    <h1>Pocket Professor</h1>
-
-    <div class="status">
-      <span id="arduino"><span class="dot"></span><span class="label">Arduino: checking…</span></span>
-      <span id="model"><span class="dot"></span><span class="label">Model: checking…</span></span>
+  <header>
+    <div id="face" class="face idle" aria-hidden="true"><div class="eye l"></div><div class="eye r"></div><div class="mouth"></div></div>
+    <div>
+      <h1>Pocket Professor</h1>
+      <p>Explain a topic in your own words and get it marked.</p>
     </div>
-
-    <h2>Your question</h2>
-    <textarea id="prompt" placeholder="Ask the model on your board…"></textarea>
-    <button id="send">Ask</button>
-    <input type="file" id="work"/> 
-    <button id="stop" hidden>Stop</button>
-
-    <h2>Answer</h2>
-    <div id="answer">The answer will appear here.</div>
+  </header>
+  <div class="status">
+    <span id="arduino">Board: checking</span><span id="model">Model: checking</span>
   </div>
+
+  <section>
+    <label for="notes">Reference material</label>
+    <p class="note">Optional. The lecture slides, notes or source you are explaining. Paste text or
+      <input type="file" id="notes-file" accept=".pptx,.docx,.pdf,.txt,.md" hidden>
+      <button class="file-link" id="notes-upload" type="button">load a file</button>
+      (.pptx, .docx, .pdf, .txt).
+      <span id="notes-info"></span></p>
+    <textarea id="notes" placeholder="Paste slide text or notes here, or load a file above."></textarea>
+
+    <label for="prompt" class="gap">Your explanation</label>
+    <textarea id="prompt" placeholder="Explain it as if you were teaching someone who has never heard of it."></textarea>
+
+    <div class="actions">
+      <button class="main" id="send">Mark my explanation</button>
+      <button class="plain" id="stop" hidden>Stop</button>
+    </div>
+  </section>
+
+  <section class="marked">
+    <div>
+      <h2>Feedback</h2>
+      <div id="feedback"><span class="wait">Nothing marked yet.</span></div>
+    </div>
+    <div class="score empty" id="score">
+      <div class="ring"><span class="num">–</span><span class="of">/10</span></div>
+      <div class="cap">Score</div>
+    </div>
+  </section>
+
+  <footer>Runs on an Arduino UNO Q. The model lives on the board, so no internet is needed for marking.</footer>
+</div>
 
 <script>
   const $ = (id) => document.getElementById(id);
   let controller = null;
 
-  function setStatus(id, state, text) {
+  function setStatus(id, ok, text) {
     const el = $(id);
-    el.className = state;
-    el.querySelector(".label").textContent = text;
+    el.textContent = text;
+    el.className = ok ? "" : "bad";
   }
 
-  // The Arduino check is separate from the model check, so one never affects the other.
   async function checkArduino() {
     try {
       const s = await (await fetch("/api/arduino")).json();
-      setStatus("arduino", s.connected ? "ok" : "bad",
-        s.connected ? "Arduino connected (" + s.boards.join(", ") + ")" : "Arduino not connected");
-    } catch {
-      setStatus("arduino", "bad", "Arduino: server unreachable");
-    }
+      setStatus("arduino", s.connected, s.connected ? "Board: connected" : "Board: not found");
+    } catch { setStatus("arduino", false, "Board: server unreachable"); }
   }
 
   async function checkModel() {
     try {
       const s = await (await fetch("/api/model")).json();
-      if (!s.online) setStatus("model", "bad", "Model offline");
-      else if (!s.installed) setStatus("model", "bad", s.model + " not installed");
-      else setStatus("model", "ok", "Model: " + s.model);
-    } catch {
-      setStatus("model", "bad", "Model: server unreachable");
+      if (!s.online) setStatus("model", false, "Model: offline");
+      else if (!s.installed) setStatus("model", false, "Model: " + s.model + " not installed");
+      else setStatus("model", true, "Model: " + s.model);
+    } catch { setStatus("model", false, "Model: unreachable"); }
+  }
+
+  // Face states: "idle", "thinking", "speaking". The voice code can call setFace("speaking").
+  function setFace(state) { $("face").className = "face " + state; }
+
+  // ---- Voice hooks (for whoever adds text-to-speech) ----
+  // onFeedbackChunk(text) is called with each new piece of feedback as it streams in.
+  // onFeedbackDone(fullText) is called once the feedback is complete.
+  // onStop() is called when the user presses Stop.
+  window.onFeedbackChunk = window.onFeedbackChunk || function (text) {};
+  window.onFeedbackDone = window.onFeedbackDone || function (fullText) {};
+  window.onStop = window.onStop || function () {};
+
+  $("notes-upload").addEventListener("click", () => $("notes-file").click());
+  $("notes-file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    const info = $("notes-info");
+    info.className = "";
+    info.textContent = "Reading " + file.name + "…";
+    try {
+      const res = await fetch("/api/extract", {
+        method: "POST",
+        headers: { "X-Filename": encodeURIComponent(file.name) },
+        body: file,
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Couldn't read that file.");
+      $("notes").value = d.text;
+      info.textContent = "Loaded " + file.name + " (" + d.chars.toLocaleString() + " characters)." +
+        (d.chars > 2500 ? " Only the parts that match your explanation are used." : "");
+    } catch (err) {
+      info.className = "bad";
+      info.textContent = err.message;
+    }
+  });
+
+  function resetScore() {
+    $("score").className = "score empty";
+    $("score").querySelector(".num").textContent = "–";
+  }
+  function updateScore(text) {
+    const m = text.match(/score\s*[:\-]?\s*(\d{1,2})\s*(?:\/|out of)\s*10/i);
+    if (!m) return false;
+    const n = Math.max(0, Math.min(10, parseInt(m[1], 10)));
+    $("score").className = "score";
+    $("score").querySelector(".num").textContent = n;
+    return true;
+  }
+
+  function renderFeedback(text) {
+    const box = $("feedback");
+    box.className = "";
+    box.innerHTML = "";
+    let current = null;
+    for (const line of text.split("\n")) {
+      const m = line.match(/^\s*\**\s*(covered|missed|mistakes|teaching|tip|score)\s*\**\s*:\s*(.*)$/i);
+      if (m) {
+        const key = m[1].toLowerCase();
+        if (key === "score") { current = null; continue; }
+        current = document.createElement("div");
+        current.className = "line";
+        const k = document.createElement("span");
+        k.className = "k";
+        k.textContent = key.charAt(0).toUpperCase() + key.slice(1) + ":";
+        const v = document.createElement("span");
+        v.textContent = m[2];
+        current.append(k, v);
+        box.appendChild(current);
+      } else if (line.trim()) {
+        if (current) current.lastChild.textContent += " " + line.trim();
+        else { const p = document.createElement("div"); p.className = "raw"; p.textContent = line; box.appendChild(p); }
+      }
     }
   }
 
   async function ask() {
     const prompt = $("prompt").value.trim();
-    if (!prompt) return;
+    const notes = $("notes").value.trim();
+    if (!prompt) { $("prompt").focus(); return; }
 
-    const answer = $("answer");
     controller = new AbortController();
-    answer.className = "";
-    answer.textContent = "";
+    resetScore();
+    $("feedback").className = "";
+    $("feedback").innerHTML = '<span class="wait">Marking…</span>';
     $("send").disabled = true;
     $("stop").hidden = false;
+    setFace("thinking");
 
+    let text = "";
     try {
       const res = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({ prompt, notes }),
         signal: controller.signal,
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Something went wrong.");
@@ -99,30 +273,35 @@
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        answer.textContent += decoder.decode(value, { stream: true });
+        const chunk = decoder.decode(value, { stream: true });
+        text += chunk;
+        renderFeedback(text);
+        updateScore(text);
+        onFeedbackChunk(chunk);
       }
+      onFeedbackDone(text);
+      if (!updateScore(text)) { $("score").className = "score"; $("score").querySelector(".num").textContent = "?"; }
     } catch (e) {
       if (e.name !== "AbortError") {
-        answer.className = "error";
-        answer.textContent = e.message;
+        $("feedback").className = "error";
+        $("feedback").textContent = e.message;
       }
     } finally {
+      controller = null;
       $("send").disabled = false;
       $("stop").hidden = true;
-      controller = null;
+      if (!$("face").classList.contains("speaking")) setFace("idle");
       checkModel();
     }
   }
 
   $("send").addEventListener("click", ask);
-  $("stop").addEventListener("click", () => controller && controller.abort());
-  $("prompt").addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") ask();
-  });
+  $("stop").addEventListener("click", () => { if (controller) controller.abort(); onStop(); setFace("idle"); });
+  $("prompt").addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") ask(); });
 
   checkArduino();
   checkModel();
-  setInterval(checkArduino, 3000); // refresh so plugging in or unplugging shows up
+  setInterval(checkArduino, 5000);
 </script>
 </body>
 </html>
