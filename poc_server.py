@@ -3,11 +3,13 @@ import hashlib
 import json
 import os
 import queue
+import random
 import re
 import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -93,7 +95,38 @@ def _watch_llm():
         if online != _llm_online:
             _llm_online = online
             led("idle", "llama-server is back" if online else "health check")
+        if online and _model_name is None:
+            _find_model_name()
         time.sleep(5)
+
+
+_model_name = None          # e.g. "llama-3.2-3b-instruct-q4_k_m", for the page's status line
+
+
+def _find_model_name():
+    global _model_name
+    try:
+        url = LLM_URL.split("/v1/")[0] + "/v1/models"
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            first = json.loads(resp.read())["data"][0]["id"]
+        _model_name = os.path.splitext(os.path.basename(first.replace("\\", "/")))[0]
+    except Exception:
+        pass
+
+
+def board_status():
+    """Board / Model / Voice for the status line on the page."""
+    try:                                       # led_helper.py answers on the board if it's running
+        urllib.request.urlopen(f"{LED_URL}/", timeout=1).close()
+        board = True
+    except Exception:
+        board = False
+    return {
+        "board": board,
+        "model_online": bool(_llm_online),
+        "model": _model_name,
+        "voice": "ElevenLabs" if ELEVEN_KEY else "browser voice",
+    }
 
 
 def start_led():
@@ -121,6 +154,100 @@ MAX_REFERENCE_CHARS = 2500    # longer references are trimmed
 MAX_EXPLANATION_CHARS = 2500  # longer explanations are rejected
 
 
+# ---------- Load a file into the Reference box (reuses server.py's extraction) ----------
+import server as _notes                        # extract_text / pick_relevant (standard library only)
+
+UPLOAD_TYPES = (".pptx", ".docx", ".pdf", ".txt", ".md")
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MARKER_RE = re.compile(r"^--- (Slide|Page) \d+ ---$", re.MULTILINE)
+
+
+def _top_words(text, n=40):
+    """The note's most frequent content words: what the whole file is mostly about."""
+    counts = {}
+    for w in re.findall(r"[a-z]+", text.lower()):
+        if len(w) > 3 and w not in STOPWORDS and w not in GENERIC_WORDS:
+            counts[w] = counts.get(w, 0) + 1
+    return " ".join(sorted(counts, key=counts.get, reverse=True)[:n])
+
+
+def _chunks(text):
+    return [c.strip() for c in re.split(r"\n\s*\n|(?=--- (?:Slide|Page) \d+ ---)", text) if c and c.strip()]
+
+
+def trim_long_notes(text, explanation=""):
+    """Long file (e.g. 30+ slides) -> the most relevant slides/pages, about MAX_REFERENCE_CHARS long.
+    1. Lines repeated on 3+ slides (footers, reminders, the lecture title) are boilerplate: dropped.
+    2. Slides are ranked by pick_relevant() (server.py) against the explanation if one is typed already,
+       otherwise against the file's own most frequent words; slides that match nothing are left out."""
+    chunks = _chunks(text)
+    seen = {}
+    for c in chunks:
+        for line in {l.strip().lower() for l in c.splitlines() if l.strip() and not MARKER_RE.match(l.strip())}:
+            seen[line] = seen.get(line, 0) + 1
+    repeated = {l for l, n in seen.items() if n >= 3}
+    cleaned, used = [], set()
+    for c in chunks:
+        lines = []
+        for l in c.splitlines():
+            key = l.strip().lower()
+            if key in repeated:
+                if key in used:
+                    continue                   # repeated line: keep only its first copy
+                used.add(key)
+            lines.append(l)
+        # keep slides with at least one sentence long enough to be a key point (not just a title)
+        if any(len(re.findall(r"[a-z0-9']+", l.lower())) >= MIN_POINT_WORDS
+               for l in lines if not MARKER_RE.match(l.strip())):
+            cleaned.append("\n".join(lines))
+    cleaned = cleaned or chunks
+    target = explanation.strip() or _top_words("\n".join(cleaned))
+    matching = [c for c in cleaned if _notes._words(c) & _notes._words(target)] or cleaned
+    return _notes.pick_relevant("\n\n".join(matching), target, MAX_REFERENCE_CHARS)
+
+
+def extract_reference(filename, raw, explanation=""):
+    """Uploaded file -> (text for the Reference box, info). Raises ValueError with a clear message."""
+    name = filename.lower()
+    if not name.endswith(UPLOAD_TYPES):
+        ext = os.path.splitext(name)[1]
+        what = f"{ext} files" if ext else "files with no extension"
+        raise ValueError(f"Can't read {what}. Use .pptx, .docx, .pdf, .txt or .md.")
+    if not raw:
+        raise ValueError(f"{filename} is empty.")
+    if name.endswith(".pdf"):
+        try:
+            import pypdf  # noqa: F401
+        except ImportError:
+            raise ValueError("Reading PDFs needs pypdf. Run:  pip install pypdf  then restart poc_server.py "
+                             "(or paste the text in instead).")
+    try:
+        text = _notes.extract_text(filename, raw).strip()
+    except ValueError:
+        raise
+    except Exception as exc:
+        log(f"[file] could not read {filename}: {exc!r}")
+        raise ValueError(f"Couldn't read {filename}. Is it a real {os.path.splitext(name)[1]} file?")
+    if not text:
+        if name.endswith(".pdf"):
+            raise ValueError(f"No text found in {filename}. It looks like a scanned PDF (pictures of pages), "
+                             "which can't be read. Paste the text in instead.")
+        raise ValueError(f"No text found in {filename}.")
+
+    unit = "slides" if name.endswith(".pptx") else "pages" if name.endswith(".pdf") else ""
+    total = len(MARKER_RE.findall(text))
+    full = len(text)
+    if full > MAX_REFERENCE_CHARS:
+        text = trim_long_notes(text, explanation)
+    kept = len(MARKER_RE.findall(text))
+    text = MARKER_RE.sub("", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()[:MAX_REFERENCE_CHARS]
+    if total == 1:
+        unit = unit[:-1]                       # "1 slide", "1 page"
+    return text, {"filename": filename, "count": total, "unit": unit, "kept": kept,
+                  "trimmed": full > MAX_REFERENCE_CHARS, "chars": len(text)}
+
+
 def load_env(path=".env"):
     """Minimal .env loader (no extra packages needed)."""
     if not os.path.exists(path):
@@ -140,8 +267,19 @@ ELEVEN_VOICE = os.environ.get("ELEVENLABS_VOICE_ID", "fATgBRI8wg5KkDFg8vBd")  # 
 ELEVEN_MODEL = os.environ.get("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5")  # low latency
 
 MAX_POINTS = 12
-BULLET_RE = re.compile(r"^\s*(?:[-*•]+|\(?\d+[.):]|\d+\s*-)\s*")
+# Bullets: "-", "*", "•", "1.", "2)", "3 -", plus symbol-font bullets that come through as a
+# letter or sign when pasting from PowerPoint / Word / PDF: "pRainforests ...", "l The ...", "§ ...".
+BULLET_RE = re.compile(r"^\s*(?:[-*••▪►➢✓§Ø·üŸ¨]+"
+                       r"|[lnopquvw]\s*(?=[A-Z][a-z])|\(?\d+[.):]|\d+\s*-)\s*")
 NONE_WORDS = {"", "none", "no", "nothing", "n/a", "na", "-"}
+NONE_RE = re.compile(r"^(none|nothing|n/?a|nil)\b(?![,:;]|\s+(of|but)\b)|^no (mistakes?|errors?|contradictions?)\b"
+                     r"|^(there are|there were|i found) no\b", re.IGNORECASE)
+
+
+def is_none(text):
+    """True for 'None', 'None.', 'None found', 'No mistakes.', 'N/A', '**None**' and the like."""
+    t = (text or "").strip().strip("*_`\"'").strip().rstrip(".!")
+    return t.lower() in NONE_WORDS or bool(NONE_RE.match(t))
 
 EXAMPLE = (
     "Example:\n"
@@ -154,6 +292,15 @@ EXAMPLE = (
     "Reply:\n"
     "Covered: 1, 3\n"
     "Mistakes: Chlorophyll is green, not red.\n"
+    "\n"
+    "Example:\n"
+    "Points:\n"
+    "1. Deserts get less than 250 mm of rain a year.\n"
+    "2. The Sahara is a hot desert in North Africa.\n"
+    "Student Explanation: Deserts are places where it rains a lot, like the Sahara in South America.\n"
+    "Reply:\n"
+    "Covered: None\n"
+    "Mistakes: The Sahara is in North Africa, not South America, and deserts get very little rain.\n"
 )
 
 
@@ -174,6 +321,14 @@ he she his her we our you your i me my is are was were be been being am do does 
 has have had can could will would should may might must not no nor very more most
 also just only such which who whom what when where why how all any each both some
 s t""".split())
+# Generic words: they appear in right AND wrong explanations ("found mostly near the North Pole"),
+# so they never count as evidence in the safety nets. (Size words like large/small are NOT
+# generic: they tell "large intestine" from "small intestine".)
+GENERIC_WORDS = set("""
+found find near nearby close mostly mainly usually often lots lot very many much
+less every around about called known type types kind kinds part parts thing things way ways
+place places area areas really quite get gets got lives living
+""".split())
 KEYWORD_PREFIX = 5         # after -s/-ed/-ing: cooled / cools -> "cool", stress != strength
 RESCUE_MATCH = 0.6         # missed point -> covered if at least this share of key words match
 REJECT_MATCH = 0.2         # covered point -> missed if this share or less match
@@ -207,7 +362,6 @@ SYNONYM_GROUPS = [
     ["rain", "rainfall", "rainy", "rainwater"],
     ["forest", "jungle", "woodland"],
     ["dense", "thick"],
-    ["near", "close", "nearby"],
     ["wildlife", "animal", "creature"],
 ]
 
@@ -229,50 +383,61 @@ def word_key(word):
     return SYNONYM_WORDS.get(word) or SYNONYM_WORDS.get(_stem(word)) or _stem5(word)
 
 
+def _is_key_word(w, min_len=3):
+    return len(w) >= min_len and w not in STOPWORDS and w not in GENERIC_WORDS
+
+
 def key_stems(text):
-    """Key words of a text, cut to their first few letters (stopwords dropped, synonyms merged)."""
+    """Key words of a text, cut to their first few letters (stopwords and generic words
+    dropped, synonyms merged)."""
     words = re.findall(r"[a-z]+", text.lower())
-    return {word_key(w) for w in words if len(w) >= 3 and w not in STOPWORDS}
+    return {word_key(w) for w in words if _is_key_word(w)}
 
 
 def topic_stems(points):
-    """Words in more than half the points (e.g. 'earthquake'): they don't show a point was covered."""
+    """The topic itself (e.g. 'rainforest', and 'forest' inside it): words in more than half
+    the points, plus words contained in those. Saying them doesn't show a point was covered."""
     if len(points) < 3:
         return set()
     counts = {}
     for point in points:
         for stem in key_stems(point):
             counts[stem] = counts.get(stem, 0) + 1
-    return {stem for stem, n in counts.items() if n > len(points) / 2}
+    topic = {stem for stem, n in counts.items() if n > len(points) / 2}
+    words = {_stem(w) for p in points for w in re.findall(r"[a-z]+", p.lower()) if _is_key_word(w)}
+    topic_words = {w for w in words if word_key(w) in topic}
+    topic |= {word_key(w) for w in words if len(w) >= 4
+              and any(w != t and w in t for t in topic_words)}       # forest in rainforest
+    return topic
 
 
 def keyword_check(points, covered, explanation):
     """Safety nets on the model's answer, using key words shared with the explanation:
-    - rescue: a point marked missed counts as covered if >= 60% of its key words match
-    - reject: a point marked covered moves to missed if <= 20% match (topic words ignored),
+    - rescue: a point marked missed counts as covered if >= 60% of its key words match,
+      or if one of its distinctive 5+ letter words (equator, rainfall) is in the explanation
+    - reject: a point marked covered moves to missed if <= 20% match,
       or if none of its DISTINCTIVE key words (not in any other point) are in the explanation
-      and its overall match is under 60%"""
+      and its overall match is under 60%
+    Generic words (found, near, mostly...) and the topic word (rainforest/forest) never count."""
     said = key_stems(explanation)
     topic = topic_stems(points)
-    all_keys = [key_stems(p) for p in points]
+    all_keys = [key_stems(p) - topic for p in points]
     result = []
     for i, point in enumerate(points, 1):
         keys = all_keys[i - 1]
+        others = set().union(*(k for j, k in enumerate(all_keys, 1) if j != i))
         if i in covered:
-            specific = (keys - topic) or keys
-            others = set().union(*(k for j, k in enumerate(all_keys, 1) if j != i))
             distinctive = keys - others        # e.g. large / water / waste, not intestine
             overall = len(keys & said) / len(keys) if keys else 0
             if distinctive and not (distinctive & said) and overall < RESCUE_MATCH:
                 continue                       # its own ideas never came up
-            if not specific or len(specific & said) / len(specific) > REJECT_MATCH:
+            if not keys or overall > REJECT_MATCH:
                 result.append(i)
         elif keys and len(keys & said) / len(keys) >= RESCUE_MATCH:
             result.append(i)
         else:
             # A specific word that only this point uses (5+ letters: equator, rainfall) is strong evidence.
-            others = set().union(*(k for j, k in enumerate(all_keys, 1) if j != i))
-            hits = (long_stems(point) - others) & said
+            hits = (long_stems(point) - others - topic) & said
             if hits:
                 log(f"[mark] point {i} rescued by its distinctive word(s) {sorted(hits)}")
                 result.append(i)
@@ -282,7 +447,81 @@ def keyword_check(points, covered, explanation):
 def long_stems(text):
     """Like key_stems, but only from words of 5+ letters."""
     words = re.findall(r"[a-z]+", text.lower())
-    return {word_key(w) for w in words if len(w) >= 5 and w not in STOPWORDS}
+    return {word_key(w) for w in words if _is_key_word(w, 5)}
+
+
+# ---- Yes/no check on covered points whose most specific word never came up ----
+# Common verbs are never "the specific word" of a point (they appear in right AND wrong answers).
+COMMON_VERBS = {word_key(w) for w in """
+release released releases absorb absorbed absorbs take taken takes took make makes made need needs
+needed enter enters entered find found use uses used produce produces produced contain contains
+help helps cause causes allow allows become becomes called include includes provide provides
+give gives given turn turns turned happen happens keep keeps form forms formed
+""".split()}
+# Never the specific word either: linking words and everyday describing words.
+FILLER_WORDS = set("""
+through their there which where while about above after again against along among around before
+below between beyond during except inside instead other others since under until upon within
+without would could should might every heavy strong quick quickly close closely great certain
+""".split())
+MAX_VERIFY_CHECKS = 2
+
+
+def pronoun_candidates(points, i):
+    """Sentences a leading It/They in point i may refer to: the topic (point 1), then the
+    earlier points, nearest first."""
+    return points[:1] + [points[j] for j in range(i - 2, 0, -1)] if i > 1 else []
+
+
+def specific_word(points, i, topic=frozenset()):
+    """Point i's most specific word: the first word (5+ letters) that appears in no other point,
+    isn't the topic and isn't a common verb. "Oxygen is released into the air" -> "oxygen"."""
+    others = set().union(*(key_stems(p) for j, p in enumerate(points, 1) if j != i))
+    for w in re.findall(r"[a-z]+", points[i - 1].lower()):
+        key = word_key(w)
+        if (_is_key_word(w, 5) and key not in others and key not in topic and key not in COMMON_VERBS
+                and w not in FILLER_WORDS and not w.endswith(("ed", "ing", "ly", "els", "ses"))):
+            return w
+    return None
+
+
+def verify_prompt(explanation, point, prev_points):
+    # The explanation comes first, so llama-server can reuse it from its cache for the 2nd check.
+    return (f"Explanation: {explanation}\n\n"
+            f"Does the explanation say that {as_that_clause(point, prev_points)}? Answer only yes or no.")
+
+
+def verify_covered(points, covered, explanation, ask):
+    """For covered points whose specific word is NOT in the explanation, ask the model yes/no
+    (at most MAX_VERIFY_CHECKS). A "no" moves the point to missed. If the explanation still talks
+    about the same thing (shares at least half of the point's other key words), it's a contradiction:
+    returns that point as the mistake. Returns (covered, mistake_point or None)."""
+    said = key_stems(explanation)
+    topic = topic_stems(points)
+    covered, mistake, checks = list(covered), None, 0
+    for i in list(covered):
+        word = specific_word(points, i, topic)
+        if not word or word_key(word) in said:
+            continue
+        if checks == MAX_VERIFY_CHECKS:
+            log(f"[verify] point {i}: '{word}' not said, but already did {checks} checks")
+            break
+        checks += 1
+        try:
+            reply = ask(verify_prompt(explanation, points[i - 1], pronoun_candidates(points, i)))
+        except Exception as exc:
+            log(f"[verify] point {i}: check failed ({exc}), kept as covered")
+            continue
+        answer = reply.strip().strip("*.\"' ").lower()
+        log(f"[verify] point {i}: '{word}' not in the explanation -> asked, model said {answer[:20]!r}")
+        if not answer.startswith("no"):
+            continue
+        covered.remove(i)
+        rest = key_stems(points[i - 1]) - topic - {word_key(word)}
+        if mistake is None and rest and len(rest & said) * 2 >= len(rest):
+            mistake = i
+            log(f"[verify] point {i}: the explanation says something different about it -> mistake")
+    return covered, mistake
 
 
 MAX_KEY_POINTS = 10
@@ -379,15 +618,47 @@ def parse_reply(text, n):
 
     covered = sorted({int(x) for x in re.findall(r"\d+", fields.get("covered", "")) if 1 <= int(x) <= n})
     mistakes = first_sentence(fields.get("mistakes", ""))
-    if mistakes.lower().rstrip(".!") in NONE_WORDS:
+    if is_none(mistakes):
         mistakes = None
     return covered, mistakes
 
 
-def _lower_first(text):
-    """Lower-case the first letter unless the first word is an acronym (e.g. DNA)."""
-    first = text.split(" ", 1)[0]
-    return text if first.isupper() and len(first) > 1 else text[:1].lower() + text[1:]
+# Names that keep their capital even when the notes only use them at the start of a sentence.
+KNOWN_NAMES = set("""
+London England Britain British English Scotland Wales Ireland Europe European Africa African Asia
+Asian America American Australia Antarctica Arctic Atlantic Pacific Indian Amazon Sahara Nile
+Mediterranean France French Germany German Rome Roman Romans Greece Greek Greeks Egypt Egyptian
+Egyptians China Chinese Japan India Russia Spain Paris Earth Mars Jupiter Venus Saturn
+Christian Christianity Muslim Islam Jewish Victorian Victorians Tudor Tudors Celsius
+Fahrenheit Newton Einstein Darwin Shakespeare Parliament Monday Tuesday Wednesday Thursday Friday
+Saturday Sunday January February March April June July August September October November December
+St Mr Mrs Ms Dr
+""".split())
+
+
+def _proper_words(notes):
+    """Capitalised words used in the middle of a sentence in the notes (London, Pepys, Paul's)."""
+    found = set(KNOWN_NAMES)
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", notes or ""):
+        sentence = BULLET_RE.sub("", sentence.strip())
+        for w in re.findall(r"[A-Za-z']+", sentence)[1:]:
+            if w[0].isupper():
+                found.add(w)
+    return found
+
+
+def _lower_first(text, proper=()):
+    """Lower-case the first letter, unless the first word is an acronym (DNA), a name used
+    mid-sentence elsewhere in the notes (London), or starts a run of capitals (Samuel Pepys)."""
+    text = BULLET_RE.sub("", text.strip())     # never keep a pasted bullet ("pRainforests")
+    words = text.split(" ")
+    first = words[0]
+    bare = first.strip("\"'(,;:")
+    nxt = words[1] if len(words) > 1 else ""
+    if (bare.isupper() and len(bare) > 1) or bare in proper or (
+            bare.lower() not in STOPWORDS and nxt[:1].isupper()):
+        return text
+    return text[:1].lower() + text[1:]
 
 
 # Verbs that end a sentence's subject: "Tropical rainforests | are ...". Used to replace
@@ -399,6 +670,12 @@ SUBJECT_VERBS = {"is", "are", "was", "were", "has", "have", "can", "will", "may"
                  "absorbs", "break", "breaks", "travel", "travels", "add", "adds", "trap", "traps",
                  "grow", "grows", "live", "lives", "produce", "produces", "use", "uses"}
 PRONOUNS = {"they", "it", "this", "these"}
+# More verbs that end a subject ("The Great Fire of London | started ..."); words ending in -ed count too.
+MORE_VERBS = {"spread", "spreads", "began", "begins", "burned", "burnt", "burns", "flows", "flow", "pushes",
+              "push", "splits", "split", "opens", "open", "closes", "rises", "rise", "falls", "fall", "runs",
+              "run", "moves", "move", "becomes", "become", "became", "led", "leads", "made", "built", "lasted",
+              "destroyed", "described", "happens", "happened", "started", "starts", "carries", "carry"}
+NOT_VERBS = {"red", "bed", "seed", "need", "speed", "shed", "hundred", "sacred", "naked", "wicked"}
 # "this/these" + noun -> "the" ("This trapped heat ..." -> "the trapped heat ...").
 # Followed by a verb it's a pronoun ("This keeps ..."): then the noun from the point before is used.
 POINTER_WORDS = {"this", "these", "those"}
@@ -406,29 +683,49 @@ POINTER_VERBS = {"is", "are", "was", "were", "means", "makes", "keeps", "helps",
                  "will", "has", "have", "leads", "allows", "gives", "traps", "happens", "shows"}
 
 
+def _is_verb(word):
+    w = word.lower().strip(",")
+    return w in SUBJECT_VERBS or w in MORE_VERBS or (w.endswith("ed") and len(w) > 4 and w not in NOT_VERBS)
+
+
 def subject_of(sentence):
-    """The subject of a sentence: the words before its first verb ("Tropical rainforests")."""
+    """The subject of a sentence: the words before its first verb ("Tropical rainforests",
+    "The Great Fire of London")."""
     if not sentence:
         return None
     words = sentence.strip().rstrip(".!?").split()
     if words and words[0].lower() == "most":
         words = words[1:]
-    for k in range(1, min(5, len(words))):
-        if words[k].lower() in SUBJECT_VERBS:
+    for k in range(1, min(7, len(words))):
+        if words[k - 1].endswith(","):
+            return None                        # "After the fire, London ..." - not a simple subject
+        if _is_verb(words[k]):
             subject = words[:k]
             return None if subject[0].lower() in PRONOUNS else subject
     return None
 
 
-def resolve_pronoun(words, prev_point):
-    """Leading "They/It/This ..." -> the noun it refers to (from the point before).
+def _plural(subject):
+    last = subject[-1].lower()
+    return last.endswith("s") and not last.endswith(("ss", "us", "is")) or "and" in [w.lower() for w in subject]
+
+
+def resolve_pronoun(words, candidates):
+    """Leading "They/It/This ..." -> the noun it refers to: the first candidate sentence whose
+    subject agrees in number (it/this -> singular, they/these -> plural).
     "This/These + noun" -> "the + noun"."""
+    if isinstance(candidates, str) or candidates is None:
+        candidates = [candidates]
     if len(words) < 2 or words[0].lower() not in PRONOUNS:
         return words
     if words[0].lower() in POINTER_WORDS and words[1].lower() not in POINTER_VERBS:
         return ["the"] + words[1:]
-    subject = subject_of(prev_point)
-    return subject + words[1:] if subject else words
+    want_plural = words[0].lower() in ("they", "these")
+    for sentence in candidates:
+        subject = subject_of(sentence)
+        if subject and _plural(subject) == want_plural:
+            return subject + words[1:]
+    return words
 
 
 # ---- One request at a time on the board (e.g. two Check Accuracy clicks queue up) ----
@@ -448,46 +745,93 @@ def board(task):
     finally:
         _board_lock.release()
 
-MAX_MISSED_IN_SUMMARY = 2
+def coverage_words(covered, total):
+    """How much was covered, in words (no exact counts)."""
+    if total and covered == total:
+        return "all of the key points"
+    if total >= 3 and covered == total - 1:
+        return "nearly all of the key points"
+    share = covered / total if total else 0
+    if share > 0.6:
+        return "most of the key points"
+    if share >= 0.35:
+        return "some of the key points"
+    if share > 0:
+        return "a few of the key points"
+    return "none of the key points yet"
 
 
-def as_that_clause(point, prev_point=None):
+def coach_opener(score):
+    if score >= 10:
+        return "Excellent!"
+    if score >= 8:
+        return "Strong explanation."
+    if score >= 5:
+        return "Good start."
+    if score >= 1:
+        return "You've made a start."
+    return "Let's build this up together."
+
+
+def as_that_clause(point, prev_point=None, proper=()):
     """'They get heavy rainfall, more than 2,000 mm every year.' ->
     'tropical rainforests get heavy rainfall, more than 2,000 mm every year'
     (a leading they/it/this becomes its noun, first letter lower-cased, full stop removed)."""
     words = resolve_pronoun(point.strip().rstrip(".!?").split(), prev_point)
-    return _lower_first(" ".join(words))
+    return _lower_first(" ".join(words), proper)
 
 
-def build_feedback(points, covered, mistakes, groups=None):
+MISSED_LEADS = ["You didn't mention that", "You also left out that", "And it's worth adding that"]
+NEXT_STEPS_ALL_COVERED = [
+    "To take it further, try adding a real-world example.",
+    "Challenge yourself: explain why this matters, not just what happens.",
+    "Try teaching this to a friend and see if they can explain it back to you.",
+]
+
+
+def build_feedback(points, covered, mistakes, groups=None, wrong=None, explanation=""):
     """Score + short teacher-style feedback, using the key point sentences themselves.
-    Score = share of sentences covered; the parts of a split sentence (3a, 3b) count half each."""
+    Score = share of the checklist lines covered (what the student sees), rounded half up,
+    minus 2 only when there is a real mistake."""
     n = len(points)
-    groups = groups or list(range(1, n + 1))
-    size = {g: groups.count(g) for g in groups}
-    earned = sum(1 / size[groups[i - 1]] for i in covered)
-    score = int(10 * earned / len(size) + 0.5)
+    hits = len({i for i in covered if 1 <= i <= n})
+    score = int(10 * hits / n + 0.5) if n else 0       # half up: 4/7 -> 5.71 -> 6, 5/10 -> 5 -> 5
     if mistakes:
         score = max(0, score - 2)
     got = [{"point": points[i - 1]} for i in range(1, n + 1) if i in covered]
     missed = [{"point": points[i - 1]} for i in range(1, n + 1) if i not in covered]
 
-    opener = ("Great job!" if score >= 8 else "Good start!" if score >= 5
-              else "Good effort, let's build on this.")
-    if missed:
-        to_mention = [as_that_clause(points[i - 1], points[i - 2] if i > 1 else None)
-                      for i in range(1, n + 1) if i not in covered][:MAX_MISSED_IN_SUMMARY]
-        summary = (f"{opener} You covered {len(got)} of the {n} key points. "
-                   f"To improve, mention {', and '.join('that ' + m for m in to_mention)}.")
-    else:
-        summary = f"{opener} You covered every key point."
-    fix = f"One thing to fix: {mistakes.rstrip('.!? ')}." if mistakes else ""
+    # Coach style: opener + coverage, praise one thing, a mistake to correct, up to 3 missed
+    # points (varied wording), then one next step.
+    def clause(i):
+        """Point i (1-based) as a "that ..." clause. A leading It/They becomes the topic noun
+        (the first point's subject), or else the nearest earlier subject that agrees in number."""
+        return as_that_clause(points[i - 1], pronoun_candidates(points, i), proper)
 
-    spoken = [summary, fix]                    # the score and the checklist aren't read out
+    proper = _proper_words("\n".join(points + [explanation]))   # names in the notes or the explanation
+    covered_ids = [i for i in range(1, n + 1) if i in covered]
+    # the point already named in "One thing to correct" isn't listed again as missed
+    missed_ids = [i for i in range(1, n + 1) if i not in covered and i != wrong]
+    parts = [coach_opener(score), f"You covered {coverage_words(len(got), n)}."]
+    if covered_ids:
+        parts.append(f"You explained well that {clause(covered_ids[0])}.")
+    if mistakes:
+        parts.append(f"One thing to correct: {_lower_first(mistakes.strip().rstrip('.!? '), proper)}.")
+    for lead, i in zip(MISSED_LEADS, missed_ids):
+        parts.append(f"{lead} {clause(i)}.")
+    if len(missed_ids) > len(MISSED_LEADS):
+        parts.append("There are a couple of other points in your notes worth looking at too.")
+    to_add = len(missed_ids) + (1 if wrong else 0)
+    parts.append(f"Next time, try adding {'this' if to_add == 1 else 'these'} and explain it again." if to_add
+                 else random.choice(NEXT_STEPS_ALL_COVERED))
+    summary = " ".join(parts)
+
+    spoken = [summary]                         # the score and the checklist aren't read out
     return {
         "score": score,
         "summary": summary,
-        "fix": fix,
+        "fix": "",                             # the mistake is now inside the summary
+
         "covered": got,
         "missed": missed,
         "speech": " ".join(x for x in spoken if x),
@@ -513,321 +857,16 @@ def ask_llm(prompt, max_tokens, temperature=0.2, timeout=180):
         result = json.loads(resp.read().decode("utf-8"))
     return result["choices"][0]["message"]["content"].strip()
 
-HTML = rb"""<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>UNO Q Study Buddy PoC</title>
-  <style>
-    body { font-family: sans-serif; max-width: 640px; margin: 32px auto; padding: 0 16px; }
-    textarea { width: 100%; height: 85px; margin-bottom: 10px; }
-    button { padding: 10px 16px; font-size: 15px; }
-    button:disabled { opacity: 0.5; }
-    #out { background: #f3f3f3; padding: 12px; display: none; }
-    #out p { margin: 0 0 8px; }
-    #score { font-size: 40px; font-weight: bold; margin: 0 0 8px; }
-    .small { font-size: 13px; }
-    #points { height: 110px; }
-    #pointsStatus { margin: 2px 0 4px; color: #555; }
-    #checklist { list-style: none; padding: 0; margin: 0 0 10px; font-size: 14px; }
-    #checklist li { margin: 0 0 4px; }
-    #checklist .ok { color: #1a7f37; }
-    #checklist .miss { color: #c00; }
-    #error { color: #c00; font-weight: bold; }
-  </style>
-</head>
-<body>
-  <h2>UNO Q Study Buddy (PoC)</h2>
-  <label><b>Reference Note:</b></label>
-  <textarea id="ref"></textarea>
-  <!-- Key points are still made automatically and used for marking, just not shown. -->
-  <p id="pointsStatus" hidden></p>
-  <textarea id="points" hidden></textarea>
-  <label><b>Your Explanation:</b></label>
-  <textarea id="exp"></textarea>
-  <button id="recBtn" onclick="toggleRecord()">&#127908; Record</button>
-  <button id="checkBtn" onclick="check()">Check Accuracy</button>
-  <button onclick="speak()">Replay Audio</button>
-  <button onclick="stopAudio()">Stop Audio</button>
-  <p id="status">Idle</p>
-  <p id="error"></p>
-  <div id="out">
-    <div id="score"></div>
-    <p id="summary"></p>
-    <ul id="checklist"></ul>
-    <p id="fix"></p>
-  </div>
-  <audio id="player"></audio>
-  <script>
-    const $ = (id) => document.getElementById(id);
+# The page lives in poc.html next to this file. It's read on every request (as bytes),
+# so edits show up on a browser refresh without restarting the server.
+HERE = os.path.dirname(os.path.abspath(__file__))
+POC_HTML = os.path.join(HERE, "poc.html")
+ICON = os.path.join(HERE, "icon.png")
 
-    // Tiny silent WAV, used to "unlock" the <audio> element during the click.
-    function silentWavUrl() {
-      const n = 80, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
-      const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-      str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt ");
-      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-      v.setUint32(24, 8000, true); v.setUint32(28, 16000, true);
-      v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-      str(36, "data"); v.setUint32(40, n * 2, true);
-      return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
-    }
 
-    // Tell the LED face what's happening (ignored if the board isn't connected).
-    function led(state, why) {
-      fetch("/led", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ state, why: why || "page" })
-      }).catch(() => {});
-    }
-
-    // The voice plays here in the browser, so the audio events drive the speaking face.
-    // isVoice is false while the silent unlock clip plays, so that clip never moves the face.
-    let isVoice = false;
-    const player = $("player");
-    player.addEventListener("play", () => { if (isVoice) led("speaking", "audio play"); });
-    player.addEventListener("ended", () => { if (isVoice) led("idle", "audio ended"); });
-    player.addEventListener("error", () => { if (isVoice) led("idle", "audio error"); });
-
-    function stopAudio() {
-      if (isVoice && !player.paused) { player.pause(); led("idle", "Stop Audio"); }
-      if (window.speechSynthesis && speechSynthesis.speaking) speechSynthesis.cancel();   // fires "end"
-    }
-
-    // Must run synchronously inside a click handler.
-    function unlockAudio() {
-      isVoice = false;
-      player.src = silentWavUrl();
-      const p = player.play();
-      if (p) p.then(() => player.pause()).catch(() => {});
-      if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
-    }
-
-    function browserSpeak(text) {
-      if (!window.speechSynthesis) return false;
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.addEventListener("start", () => led("speaking", "browser voice start"));
-      u.addEventListener("end", () => led("idle", "browser voice end"));
-      u.addEventListener("error", () => led("idle", "browser voice error"));
-      speechSynthesis.speak(u);
-      return true;
-    }
-
-    async function speak() {
-      const text = speechText;
-      if (!text) return;
-      const status = $("status");
-      status.textContent = "Done - generating audio...";
-      let blob;
-      try {
-        const r = await fetch("/speak", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text })
-        });
-        if (!r.ok) {
-          const err = await r.json().catch(() => ({}));
-          throw new Error(err.error || "TTS failed");
-        }
-        blob = await r.blob();
-      } catch (e) {
-        // Offline or no API key: use the browser's built-in voice.
-        if (browserSpeak(text)) {
-          status.textContent = "Done (browser voice: " + e.message + ")";
-        } else {
-          status.textContent = "Done (audio error: " + e.message + ")";
-          led("idle", "no voice available");
-        }
-        return;
-      }
-      stopAudio();
-      isVoice = true;
-      player.src = URL.createObjectURL(blob);
-      try {
-        await player.play();                 // the "play" event sends "speaking"
-        status.textContent = "Done";
-      } catch (e) {
-        led("idle", "autoplay blocked");
-        status.textContent = "Done - click Replay Audio to hear it";
-      }
-    }
-
-    let recorder = null;
-
-    async function toggleRecord() {
-      const btn = $("recBtn"), status = $("status"), error = $("error");
-      if (recorder && recorder.state === "recording") { recorder.stop(); return; }
-      error.textContent = "";
-      if (!navigator.mediaDevices || !window.MediaRecorder) {
-        error.textContent = "Error: this browser can't record here (open the page at http://127.0.0.1:8000).";
-        return;
-      }
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      } catch (e) {
-        error.textContent = "Error: microphone blocked or not found (" + e.message + ")";
-        return;
-      }
-      const chunks = [];
-      recorder = new MediaRecorder(stream);
-      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-      let startedAt = 0;
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        btn.innerHTML = "&#127908; Record";
-        const seconds = (Date.now() - startedAt) / 1000;
-        const blob = new Blob(chunks, { type: recorder.mimeType });
-        if (blob.size === 0 || seconds < 0.5) {
-          error.textContent = "Error: recording is " + (blob.size === 0 ? "empty" : "too short (" +
-            seconds.toFixed(1) + " s)") + ". Click Record, speak, then click Stop.";
-          status.textContent = "Idle";
-          led("idle", "recording too short");
-          return;
-        }
-        btn.disabled = true;
-        status.textContent = "Transcribing " + seconds.toFixed(1) + " s (" + Math.round(blob.size / 1024) + " KB)...";
-        led("thinking", "transcribing");
-        try {
-          const r = await fetch("/transcribe", {
-            method: "POST",
-            headers: { "Content-Type": recorder.mimeType || "audio/webm" },
-            body: blob
-          });
-          const data = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(data.error || ("Server error " + r.status));
-          if (!data.text) {
-            const quiet = data.peak !== undefined && data.peak < 0.02;
-            throw new Error("Didn't catch that (" + data.seconds + " s, peak volume " + data.peak + ")" +
-              (quiet ? " - the mic seems silent: check which microphone Chrome is using." : ", try again"));
-          }
-          const exp = $("exp");
-          exp.value = (exp.value.trim() + " " + data.text).trim();
-          status.textContent = "Idle";
-        } catch (e) {
-          error.textContent = "Error: " + e.message;
-          status.textContent = "Idle";
-        } finally {
-          btn.disabled = false;
-          led("idle", "transcribe finished");
-        }
-      };
-      recorder.start();
-      startedAt = Date.now();
-      led("listening", "Record pressed");
-      btn.innerHTML = "&#9632; Stop";
-      status.textContent = "Recording... click Stop when you're done";
-    }
-
-    let speechText = "";     // what Replay Audio reads: summary and fix
-
-    function showFeedback(data) {
-      $("score").textContent = "Score: " + data.score + "/10";
-      $("summary").textContent = data.summary;
-      $("fix").textContent = data.fix || "";
-      const list = $("checklist");
-      list.textContent = "";
-      const add = (item, ok) => {
-        const li = document.createElement("li");
-        li.className = ok ? "ok" : "miss";
-        li.textContent = String.fromCharCode(ok ? 10003 : 10007) + " " + item.point;   // check or cross + the full point
-        list.appendChild(li);
-      };
-      data.covered.forEach((c) => add(c, true));
-      data.missed.forEach((m) => add(m, false));
-      $("out").style.display = "block";
-      speechText = data.speech;
-    }
-
-    // ---- Key points: made automatically when the Reference Note changes ----
-    let pointsFor = null;      // the note text the key points box was made from
-    let pointsJob = null;      // { text, promise } while key points are being made
-    let pointsTimer = null;
-    let pasted = false;
-
-    // Make key points for the current note. Returns a promise that resolves when they're in the box.
-    function makePoints(force) {
-      clearTimeout(pointsTimer);
-      const text = $("ref").value;
-      const pstatus = $("pointsStatus");
-      if (!text.trim()) {
-        pointsFor = text;
-        pstatus.textContent = "Paste or type a Reference Note above.";
-        return Promise.resolve();
-      }
-      if (!force && text === pointsFor) return Promise.resolve();          // already done
-      if (!force && pointsJob && pointsJob.text === text) return pointsJob.promise;   // in progress
-      pstatus.textContent = "Preparing key points...";
-      const promise = (async () => {
-        try {
-          const r = await fetch("/keypoints", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text })
-          });
-          const data = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(data.error || ("Server error " + r.status));
-          if ($("ref").value !== text) return;   // the note changed meanwhile; a newer job takes over
-          $("points").value = data.box;       // "1. ...", "2a. ..." / "2b. ..." for a split sentence
-          pointsFor = text;
-          pstatus.textContent = data.points.length + " key points" +
-            (data.numbered ? " (your note is already a numbered list)" : "");
-        } catch (e) {
-          pstatus.textContent = "Couldn't make key points: " + e.message;
-          throw e;
-        } finally {
-          if (pointsJob && pointsJob.promise === promise) pointsJob = null;
-        }
-      })();
-      pointsJob = { text, promise };
-      return promise;
-    }
-
-    // Paste (or a file dropped in): straight away. Typing: after a 2 s pause.
-    $("ref").addEventListener("paste", () => { pasted = true; });
-    $("ref").addEventListener("drop", () => { pasted = true; });
-    $("ref").addEventListener("input", () => {
-      clearTimeout(pointsTimer);
-      pointsTimer = setTimeout(() => makePoints().catch(() => {}), pasted ? 0 : 2000);
-      pasted = false;
-    });
-
-    async function check() {
-      const btn = $("checkBtn"), status = $("status"), error = $("error");
-      unlockAudio();
-      btn.disabled = true;
-      error.textContent = "";
-      try {
-        // Use the key points if ready, wait if they're being made, make them first if there are none.
-        if ($("ref").value.trim() && $("ref").value !== pointsFor) {
-          status.textContent = "Preparing key points...";
-          await makePoints();
-        }
-        const reference = $("points").value.trim() || $("ref").value;
-        status.textContent = "Running on UNO Q...";
-        const r = await fetch("/check", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reference, explanation: $("exp").value })
-        });
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok || !data.summary) throw new Error(data.error || ("Server error " + r.status));
-        showFeedback(data);
-        status.textContent = "Done";
-        speak();
-      } catch (e) {
-        error.textContent = "Error: " + e.message;
-        status.textContent = "Idle";
-      } finally {
-        btn.disabled = false;
-      }
-    }
-  </script>
-</body>
-</html>
-"""
+def read_file(path):
+    with open(path, "rb") as f:
+        return f.read()
 
 
 LED_TEST_HTML = b"""<!DOCTYPE html>
@@ -883,20 +922,36 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(out)
 
     def do_GET(self):
-        page = {"/": HTML, "/led-test": LED_TEST_HTML}.get(self.path)
-        if page is None:
-            self.send_response(404)
-            self.end_headers()
+        if self.path == "/api/status":
+            self.send_json(200, board_status())
+            return
+        try:
+            if self.path == "/":
+                body, kind = read_file(POC_HTML), "text/html; charset=utf-8"
+            elif self.path == "/led-test":
+                body, kind = LED_TEST_HTML, "text/html; charset=utf-8"
+            elif self.path == "/icon.png":
+                body, kind = read_file(ICON), "image/png"
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+        except OSError as exc:
+            self.send_json(500, {"error": f"Could not read the page file: {exc}"})
             return
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(page)))
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(page)
+        self.wfile.write(body)
 
     def do_POST(self):
         if self.path == "/transcribe":
             self.handle_transcribe()
+            return
+        if self.path == "/extract":
+            self.handle_extract()
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -971,7 +1026,9 @@ class Handler(BaseHTTPRequestHandler):
             "Check which numbered points the Student Explanation covers.\n"
             "Reply with EXACTLY these two lines and nothing else:\n"
             "Covered: <numbers of the points the student explained, e.g. 1, 3, or None>\n"
-            "Mistakes: <one short sentence about anything the student got wrong, or None>\n"
+            "Mistakes: <one short sentence about anything the student says that CONTRADICTS the "
+            "notes (wrong place, wrong amount, opposite claim), or None>\n"
+            "A point is NOT covered if the student says something that contradicts it.\n"
             "A point counts as covered if the student explains the same idea in their own words. "
             "Different wording is fine.\n\n"
             f"{EXAMPLE}\n"
@@ -984,7 +1041,7 @@ class Handler(BaseHTTPRequestHandler):
         led("thinking", "marking started")
         with board("marking"):                 # one marking request on the board at a time
             try:
-                text = ask_llm(prompt, max_tokens=40, temperature=0)   # same answer every time
+                text = ask_llm(prompt, max_tokens=50, temperature=0)   # same answer every time; room for a mistake
             except urllib.error.HTTPError as exc:
                 led("idle", "llama-server error")
                 detail = exc.read().decode("utf-8", "replace")
@@ -1002,9 +1059,38 @@ class Handler(BaseHTTPRequestHandler):
             model_covered, mistakes = parse_reply(text, len(points))
             covered = keyword_check(points, model_covered, explanation)
             log(f"[mark] model said covered {model_covered}, after word checks {covered}")
+            covered, wrong = verify_covered(
+                points, covered, explanation,
+                lambda p: ask_llm(p, max_tokens=3, temperature=0, timeout=60))
+            if wrong and not mistakes:
+                mistakes = as_that_clause(points[wrong - 1], pronoun_candidates(points, wrong))
+            if wrong or covered != sorted(covered):
+                log(f"[mark] after yes/no checks: covered {covered}, mistake {mistakes!r}")
 
         led("marking", "score ready")
-        self.send_json(200, build_feedback(points, covered, mistakes, groups))
+        self.send_json(200, build_feedback(points, covered, mistakes, groups, wrong, explanation))
+
+    def handle_extract(self):
+        """Raw file bytes in the body, name in X-Filename -> {"text", "filename", "count", "unit", ...}."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = 0
+        filename = urllib.parse.unquote(self.headers.get("X-Filename", "") or "file")
+        explanation = urllib.parse.unquote(self.headers.get("X-Explanation", ""))[:MAX_EXPLANATION_CHARS]
+        if length > MAX_UPLOAD_BYTES:
+            self.send_json(413, {"error": f"{filename} is too big (max 25 MB)."})
+            return
+        raw = self.rfile.read(length) if length > 0 else b""
+        try:
+            text, info = extract_reference(filename, raw, explanation)
+        except ValueError as exc:
+            log(f"[file] {filename}: {exc}")
+            self.send_json(400, {"error": str(exc)})
+            return
+        log(f"[file] {filename}: {str(info['count']) + ' ' + info['unit'] + ', ' if info['count'] else ''}{info['chars']} chars"
+            f"{' (trimmed to the most relevant parts)' if info['trimmed'] else ''}")
+        self.send_json(200, dict(info, text=text))
 
     def handle_transcribe(self):
         try:

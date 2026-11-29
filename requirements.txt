@@ -2,3 +2,4 @@ faster-whisper
 sounddevice
 numpy
 pygame
+pypdf

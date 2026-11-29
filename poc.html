@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket Professor</title>
+<link rel="icon" href="/icon.png">
+<style>
+  /* Three colours, same as index.html: paper, ink, red pen */
+  :root {
+    --paper: #f3efe6;
+    --ink: #22272b;
+    --pen: #b83a2b;
+    --ink-soft: rgba(34, 39, 43, .6);
+    --rule: rgba(34, 39, 43, .14);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .page { max-width: 760px; margin: 0 auto; padding: 40px 24px 56px; }
+
+  h1, h2 { font-family: Georgia, "Times New Roman", serif; font-weight: normal; margin: 0; }
+  h1 { font-size: 2.1rem; }
+  h2 { font-size: 1.25rem; margin-bottom: 10px; }
+
+  /* Header */
+  header { display: flex; align-items: center; gap: 16px; padding-bottom: 18px; border-bottom: 2px solid var(--ink); }
+  header p { margin: 2px 0 0; color: var(--ink-soft); }
+  .status { margin: 10px 0 32px; font-size: .85rem; color: var(--ink-soft); }
+  .status span + span::before { content: "\00B7"; margin: 0 8px; }
+  .status .bad { color: var(--pen); }
+
+  /* Small line-drawn face (static) */
+  .face { width: 46px; height: 46px; border: 2px solid var(--ink); border-radius: 50%; position: relative; flex-shrink: 0; }
+  .face .eye { position: absolute; top: 14px; width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
+  .face .eye.l { left: 13px; } .face .eye.r { right: 13px; }
+  .face .mouth { position: absolute; left: 50%; bottom: 9px; width: 18px; height: 8px;
+                 border: 2px solid var(--ink); border-top: 0; border-radius: 0 0 12px 12px;
+                 transform: translateX(-50%); }
+
+  /* Form */
+  section { margin-bottom: 36px; }
+  label { display: block; font-family: Georgia, serif; font-size: 1.15rem; margin-bottom: 6px; }
+  .note { font-size: .85rem; color: var(--ink-soft); margin: -2px 0 8px; }
+  textarea {
+    width: 100%; min-height: 120px; resize: vertical; padding: 12px 14px;
+    border: 1px solid var(--rule); border-radius: 4px; background: #fbf9f4;
+    color: var(--ink); font: inherit;
+  }
+  textarea:focus { outline: none; border-color: var(--ink); }
+  #ref { min-height: 90px; }
+  .gap { margin-top: 22px; }
+
+  /* "Your explanation" label with the record button beside it */
+  .label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+  .label-row label { margin: 0; }
+
+  .actions { display: flex; align-items: center; gap: 14px; margin-top: 16px; flex-wrap: wrap; }
+  button.main { background: var(--ink); color: var(--paper); border: 0; border-radius: 4px; padding: 10px 22px;
+                font: inherit; font-weight: 600; cursor: pointer; }
+  button.main:hover { background: #000; }
+  button.plain { background: none; border: 1px solid var(--ink); border-radius: 4px; padding: 9px 18px;
+                 font: inherit; color: var(--ink); cursor: pointer; }
+  button.plain.recording { border-color: var(--pen); color: var(--pen); }
+  button:disabled { opacity: .45; cursor: default; }
+  #status { font-size: .9rem; color: var(--ink-soft); }
+  #error { color: var(--pen); margin: 10px 0 0; }
+  #fileInfo { font-size: .85rem; color: var(--ink-soft); margin: 6px 0 0; }
+  #fileInfo:empty { display: none; }
+  #fileInfo.bad { color: var(--pen); }
+  #error:empty { display: none; }
+
+  /* Marked work */
+  .marked { border-top: 2px solid var(--ink); padding-top: 22px; display: grid; grid-template-columns: 1fr 120px; gap: 24px; }
+  .score { text-align: center; }
+  .ring { width: 104px; height: 104px; margin: 0 auto; border: 3px solid var(--pen); border-radius: 50%;
+          display: flex; align-items: center; justify-content: center; color: var(--pen);
+          font-family: Georgia, serif; }
+  .ring .num { font-size: 2.6rem; line-height: 1; }
+  .ring .of { font-size: 1rem; margin-left: 2px; align-self: flex-end; margin-bottom: 26px; }
+  .score.empty .ring { border-color: var(--rule); color: var(--ink-soft); }
+
+  #summary { min-height: 60px; margin: 0; }
+  #summary.wait { color: var(--ink-soft); font-style: italic; }
+
+
+  @media (max-width: 600px) {
+    .marked { grid-template-columns: 1fr; }
+    .score { order: -1; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div id="face" class="face" aria-hidden="true"><div class="eye l"></div><div class="eye r"></div><div class="mouth"></div></div>
+    <div>
+      <h1>Pocket Professor</h1>
+      <p>Explain a topic in your own words and get it marked.</p>
+    </div>
+  </header>
+  <div class="status">
+    <span id="board">Board: checking</span><span id="model">Model: checking</span><span id="voice">Voice: checking</span>
+  </div>
+
+  <section>
+    <div class="label-row">
+      <label for="ref">Reference material</label>
+      <button class="plain" id="fileBtn" type="button" onclick="$('file').click()">Load a file</button>
+      <input type="file" id="file" hidden accept=".pptx,.docx,.pdf,.txt,.md">
+    </div>
+    <p class="note">The notes or source you are explaining. Key points are picked out automatically.</p>
+    <textarea id="ref" placeholder="Paste your notes here, or load a .pptx, .docx, .pdf, .txt or .md file."></textarea>
+    <p id="fileInfo"></p>
+    <!-- Key points are made automatically and used for marking, just not shown. -->
+    <p id="pointsStatus" hidden></p>
+    <textarea id="points" hidden></textarea>
+
+    <div class="label-row gap">
+      <label for="exp">Your explanation</label>
+      <button class="plain" id="recBtn" type="button" onclick="toggleRecord()">&#127908; Record</button>
+    </div>
+    <textarea id="exp" placeholder="Explain it as if you were teaching someone who has never heard of it."></textarea>
+
+    <div class="actions">
+      <button class="main" id="checkBtn" type="button" onclick="check()">Check Accuracy</button>
+      <button class="plain" type="button" onclick="speak()">Replay Audio</button>
+      <button class="plain" type="button" onclick="stopAudio()">Stop Audio</button>
+      <span id="status">Idle</span>
+    </div>
+    <p id="error"></p>
+  </section>
+
+  <section>
+    <div class="marked">
+      <div>
+        <h2>Feedback</h2>
+        <p id="summary" class="wait">Nothing marked yet.</p>
+      </div>
+      <div class="score empty" id="scoreBox">
+        <div class="ring"><span class="num" id="scoreNum">&ndash;</span><span class="of">/10</span></div>
+      </div>
+    </div>
+  </section>
+
+  <audio id="player"></audio>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  // ---- Status line: Board / Model / Voice ----
+  function setStatus(id, ok, text) {
+    const el = $(id);
+    el.textContent = text;
+    el.className = ok ? "" : "bad";
+  }
+
+  async function checkStatus() {
+    try {
+      const s = await (await fetch("/api/status")).json();
+      setStatus("board", s.board, s.board ? "Board: connected" : "Board: not connected");
+      setStatus("model", s.model_online, s.model_online ? "Model: " + (s.model || "ready") : "Model: offline");
+      setStatus("voice", true, "Voice: " + s.voice);
+    } catch (e) {
+      setStatus("board", false, "Board: server unreachable");
+      setStatus("model", false, "Model: unknown");
+      setStatus("voice", false, "Voice: unknown");
+    }
+  }
+
+  // Tiny silent WAV, used to "unlock" the <audio> element during the click.
+  function silentWavUrl() {
+    const n = 80, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 16000, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, "data"); v.setUint32(40, n * 2, true);
+    return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+  }
+
+  // Tell the LED face on the board what's happening (ignored if the board isn't connected).
+  function led(state, why) {
+    fetch("/led", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ state, why: why || "page" })
+    }).catch(() => {});
+  }
+
+  // The voice plays here in the browser, so the audio events tell the board LED face when it speaks.
+  // isVoice is false while the silent unlock clip plays, so that clip never moves the face.
+  let isVoice = false;
+  const player = $("player");
+  player.addEventListener("play", () => { if (isVoice) led("speaking", "audio play"); });
+  player.addEventListener("ended", () => { if (isVoice) led("idle", "audio ended"); });
+  player.addEventListener("error", () => { if (isVoice) led("idle", "audio error"); });
+
+  function stopAudio() {
+    if (isVoice && !player.paused) { player.pause(); led("idle", "Stop Audio"); }
+    if (window.speechSynthesis && speechSynthesis.speaking) speechSynthesis.cancel();   // fires "end"
+  }
+
+  // Must run synchronously inside a click handler.
+  function unlockAudio() {
+    isVoice = false;
+    player.src = silentWavUrl();
+    const p = player.play();
+    if (p) p.then(() => player.pause()).catch(() => {});
+    if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  }
+
+  function browserSpeak(text) {
+    if (!window.speechSynthesis) return false;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.addEventListener("start", () => led("speaking", "browser voice start"));
+    u.addEventListener("end", () => led("idle", "browser voice end"));
+    u.addEventListener("error", () => led("idle", "browser voice error"));
+    speechSynthesis.speak(u);
+    return true;
+  }
+
+  async function speak() {
+    const text = speechText;
+    if (!text) return;
+    const status = $("status");
+    status.textContent = "Done - generating audio...";
+    let blob;
+    try {
+      const r = await fetch("/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text })
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({}));
+        throw new Error(err.error || "TTS failed");
+      }
+      blob = await r.blob();
+    } catch (e) {
+      // Offline or no API key: use the browser's built-in voice.
+      if (browserSpeak(text)) {
+        status.textContent = "Done (browser voice: " + e.message + ")";
+      } else {
+        status.textContent = "Done (audio error: " + e.message + ")";
+        led("idle", "no voice available");
+      }
+      return;
+    }
+    stopAudio();
+    isVoice = true;
+    player.src = URL.createObjectURL(blob);
+    try {
+      await player.play();                 // the "play" event sends "speaking"
+      status.textContent = "Done";
+    } catch (e) {
+      led("idle", "autoplay blocked");
+      status.textContent = "Done - click Replay Audio to hear it";
+    }
+  }
+
+  // ---- Recording (speech to text) ----
+  let recorder = null;
+
+  async function toggleRecord() {
+    const btn = $("recBtn"), status = $("status"), error = $("error");
+    if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+    error.textContent = "";
+    if (!navigator.mediaDevices || !window.MediaRecorder) {
+      error.textContent = "Error: this browser can't record here (open the page at http://127.0.0.1:8000).";
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      error.textContent = "Error: microphone blocked or not found (" + e.message + ")";
+      return;
+    }
+    const chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    let startedAt = 0;
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      btn.innerHTML = "&#127908; Record";
+      btn.classList.remove("recording");
+      const seconds = (Date.now() - startedAt) / 1000;
+      const blob = new Blob(chunks, { type: recorder.mimeType });
+      if (blob.size === 0 || seconds < 0.5) {
+        error.textContent = "Error: recording is " + (blob.size === 0 ? "empty" : "too short (" +
+          seconds.toFixed(1) + " s)") + ". Click Record, speak, then click Stop.";
+        status.textContent = "Idle";
+        led("idle", "recording too short");
+        return;
+      }
+      btn.disabled = true;
+      status.textContent = "Transcribing " + seconds.toFixed(1) + " s (" + Math.round(blob.size / 1024) + " KB)...";
+      led("thinking", "transcribing");
+      try {
+        const r = await fetch("/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": recorder.mimeType || "audio/webm" },
+          body: blob
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ("Server error " + r.status));
+        if (!data.text) {
+          const quiet = data.peak !== undefined && data.peak < 0.02;
+          throw new Error("Didn't catch that (" + data.seconds + " s, peak volume " + data.peak + ")" +
+            (quiet ? " - the mic seems silent: check which microphone Chrome is using." : ", try again"));
+        }
+        const exp = $("exp");
+        exp.value = (exp.value.trim() + " " + data.text).trim();
+        status.textContent = "Idle";
+      } catch (e) {
+        error.textContent = "Error: " + e.message;
+        status.textContent = "Idle";
+      } finally {
+        btn.disabled = false;
+        led("idle", "transcribe finished");
+      }
+    };
+    recorder.start();
+    startedAt = Date.now();
+    led("listening", "Record pressed");
+    btn.innerHTML = "&#9632; Stop";
+    btn.classList.add("recording");
+    status.textContent = "Recording... click Stop when you're done";
+  }
+
+  // ---- Feedback ----
+  let speechText = "";     // what Replay Audio reads: the coach summary
+
+  function resetFeedback(text) {
+    $("summary").className = "wait";
+    $("summary").textContent = text;
+    $("scoreBox").className = "score empty";
+    $("scoreNum").textContent = "\u2013";
+  }
+
+  function showFeedback(data) {
+    $("scoreBox").className = "score";
+    $("scoreNum").textContent = data.score;
+    $("summary").className = "";
+    $("summary").textContent = data.summary;
+    speechText = data.speech;
+  }
+
+  // ---- Key points: made automatically when the Reference material changes ----
+  let pointsFor = null;      // the note text the key points were made from
+  let pointsJob = null;      // { text, promise } while key points are being made
+  let pointsTimer = null;
+  let pasted = false;
+
+  // Make key points for the current note. Returns a promise that resolves when they're ready.
+  function makePoints(force) {
+    clearTimeout(pointsTimer);
+    const text = $("ref").value;
+    const pstatus = $("pointsStatus");
+    if (!text.trim()) {
+      pointsFor = text;
+      pstatus.textContent = "Paste or type a Reference Note above.";
+      return Promise.resolve();
+    }
+    if (!force && text === pointsFor) return Promise.resolve();          // already done
+    if (!force && pointsJob && pointsJob.text === text) return pointsJob.promise;   // in progress
+    pstatus.textContent = "Preparing key points...";
+    const promise = (async () => {
+      try {
+        const r = await fetch("/keypoints", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text })
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || ("Server error " + r.status));
+        if ($("ref").value !== text) return;   // the note changed meanwhile; a newer job takes over
+        $("points").value = data.box;       // "1. ...", "2a. ..." / "2b. ..." for a split sentence
+        pointsFor = text;
+        pstatus.textContent = data.points.length + " key points" +
+          (data.numbered ? " (your note is already a numbered list)" : "");
+      } catch (e) {
+        pstatus.textContent = "Couldn't make key points: " + e.message;
+        throw e;
+      } finally {
+        if (pointsJob && pointsJob.promise === promise) pointsJob = null;
+      }
+    })();
+    pointsJob = { text, promise };
+    return promise;
+  }
+
+  // Paste (or a file dropped in): straight away. Typing: after a 2 s pause.
+  $("ref").addEventListener("paste", () => { pasted = true; });
+  $("ref").addEventListener("drop", () => { pasted = true; });
+  $("ref").addEventListener("input", () => {
+    clearTimeout(pointsTimer);
+    pointsTimer = setTimeout(() => makePoints().catch(() => {}), pasted ? 0 : 2000);
+    pasted = false;
+  });
+
+  // ---- Load a file into the Reference box (text is extracted by the laptop server) ----
+  $("file").addEventListener("change", async () => {
+    const file = $("file").files[0];
+    $("file").value = "";                       // so the same file can be picked again
+    if (!file) return;
+    const info = $("fileInfo"), btn = $("fileBtn");
+    const ok = /\.(pptx|docx|pdf|txt|md)$/i.test(file.name);
+    info.className = "";
+    if (!ok) { info.className = "bad"; info.textContent = "Can't read that file type. Use .pptx, .docx, .pdf, .txt or .md."; return; }
+    if (!file.size) { info.className = "bad"; info.textContent = file.name + " is empty."; return; }
+    btn.disabled = true;
+    info.textContent = "Reading " + file.name + "\u2026";
+    try {
+      const r = await fetch("/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream",
+                   "X-Filename": encodeURIComponent(file.name),
+                   "X-Explanation": encodeURIComponent($("exp").value.slice(0, 2500)) },
+        body: file
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || ("Server error " + r.status));
+      $("ref").value = data.text;
+      let msg = "Loaded " + data.filename + (data.count ? " (" + data.count + " " + data.unit + ")" : "");
+      if (data.trimmed) {
+        const one = data.unit.replace(/s$/, "");                // "slide" / "page"
+        msg += " \u2013 kept " + (data.count ? "the " + data.kept + " most relevant " + one + (data.kept === 1 ? "" : "s")
+                                    : "the most relevant parts");
+      }
+      info.textContent = msg;
+      makePoints().catch(() => {});             // key points straight away, as for a paste
+    } catch (e) {
+      info.className = "bad";
+      info.textContent = e.message === "Failed to fetch" ? "Couldn't reach the server. Is poc_server.py running?" : e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("ref").addEventListener("input", () => { if ($("fileInfo").className !== "bad") return; $("fileInfo").textContent = ""; });
+
+  async function check() {
+    const btn = $("checkBtn"), status = $("status"), error = $("error");
+    unlockAudio();
+    btn.disabled = true;
+    error.textContent = "";
+    resetFeedback("Marking\u2026");
+    try {
+      // Use the key points if ready, wait if they're being made, make them first if there are none.
+      if ($("ref").value.trim() && $("ref").value !== pointsFor) {
+        status.textContent = "Preparing key points...";
+        await makePoints();
+      }
+      const reference = $("points").value.trim() || $("ref").value;
+      status.textContent = "Running on UNO Q...";
+      const r = await fetch("/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference, explanation: $("exp").value })
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !data.summary) throw new Error(data.error || ("Server error " + r.status));
+      showFeedback(data);
+      status.textContent = "Done";
+      speak();
+    } catch (e) {
+      error.textContent = "Error: " + e.message;
+      status.textContent = "Idle";
+      resetFeedback("Nothing marked yet.");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  checkStatus();
+  setInterval(checkStatus, 5000);
+</script>
+</body>
+</html>
