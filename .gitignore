@@ -1,3 +1,5 @@
 .venv/
 
 .env
+last_recording.webm
+__pycache__/
