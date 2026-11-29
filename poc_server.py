@@ -154,8 +154,8 @@ MAX_REFERENCE_CHARS = 2500    # longer references are trimmed
 MAX_EXPLANATION_CHARS = 2500  # longer explanations are rejected
 
 
-# ---------- Load a file into the Reference box (reuses server.py's extraction) ----------
-import server as _notes                        # extract_text / pick_relevant (standard library only)
+# ---------- Load a file into the Reference box (extraction code is in notes.py) ----------
+import notes as _notes                         # extract_text / pick_relevant (standard library only)
 
 UPLOAD_TYPES = (".pptx", ".docx", ".pdf", ".txt", ".md")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -178,7 +178,7 @@ def _chunks(text):
 def trim_long_notes(text, explanation=""):
     """Long file (e.g. 30+ slides) -> the most relevant slides/pages, about MAX_REFERENCE_CHARS long.
     1. Lines repeated on 3+ slides (footers, reminders, the lecture title) are boilerplate: dropped.
-    2. Slides are ranked by pick_relevant() (server.py) against the explanation if one is typed already,
+    2. Slides are ranked by pick_relevant() (notes.py) against the explanation if one is typed already,
        otherwise against the file's own most frequent words; slides that match nothing are left out."""
     chunks = _chunks(text)
     seen = {}
