@@ -491,7 +491,9 @@ def specific_word(points, i, topic=frozenset()):
 def verify_prompt(explanation, point, prev_points):
     # The explanation comes first, so llama-server can reuse it from its cache for the 2nd check.
     return (f"Explanation: {explanation}\n\n"
-            f"Does the explanation say that {as_that_clause(point, prev_points)}? Answer only yes or no.")
+            f"Does the explanation say that {as_that_clause(point, prev_points)}? "
+            f"Answer yes if it says the same idea, even in different words or with less detail. "
+            f"Answer no only if it leaves it out or says something different. Answer only yes or no.")
 
 
 def verify_covered(points, covered, explanation, ask):
