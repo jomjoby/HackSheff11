@@ -33,6 +33,12 @@
   .status { margin: 10px 0 32px; font-size: .85rem; color: var(--ink-soft); }
   .status span + span::before { content: "\00B7"; margin: 0 8px; }
   .status .bad { color: var(--pen); }
+  #phone { margin: -20px 0 32px; font-size: .9rem; }
+  #phone summary { cursor: pointer; color: var(--ink-soft); }
+  .phone-box { display: flex; align-items: center; gap: 18px; margin-top: 10px; flex-wrap: wrap; }
+  .phone-box svg { display: block; border: 1px solid var(--rule); }
+  .phone-box p { margin: 0; color: var(--ink-soft); }
+  .phone-box strong { color: var(--ink); font-weight: 600; word-break: break-all; }
 
   /* Small line-drawn face (static) */
   .face { width: 46px; height: 46px; border: 2px solid var(--ink); border-radius: 50%; position: relative; flex-shrink: 0; }
@@ -89,8 +95,15 @@
 
 
   @media (max-width: 600px) {
+    .page { padding: 24px 16px 40px; }
+    h1 { font-size: 1.7rem; }
     .marked { grid-template-columns: 1fr; }
     .score { order: -1; }
+    .actions { gap: 10px; }
+    .actions button { flex: 1 1 auto; padding: 12px 14px; }   /* bigger tap targets */
+    .actions #checkBtn { flex-basis: 100%; }
+    #status { flex-basis: 100%; }
+    textarea { min-height: 140px; }
   }
 </style>
 </head>
@@ -107,6 +120,13 @@
   <div class="status">
     <span id="board">Board: checking</span><span id="model">Model: checking</span><span id="voice">Voice: checking</span>
   </div>
+  <details id="phone" hidden>
+    <summary>Open on your phone</summary>
+    <div class="phone-box">
+      <div id="phoneQr"></div>
+      <p>Scan with your phone's camera (same Wi-Fi or hotspot), or type<br><strong id="phoneUrl"></strong></p>
+    </div>
+  </details>
 
   <section>
     <div class="label-row">
@@ -274,8 +294,13 @@
     const btn = $("recBtn"), status = $("status"), error = $("error");
     if (recorder && recorder.state === "recording") { recorder.stop(); return; }
     error.textContent = "";
+    if (!window.isSecureContext) {
+      error.textContent = "The microphone only works over https on a phone. Restart the laptop server with " +
+        "python poc_server.py --phone and open the https address, or type your explanation instead.";
+      return;
+    }
     if (!navigator.mediaDevices || !window.MediaRecorder) {
-      error.textContent = "Error: this browser can't record here (open the page at http://127.0.0.1:8000).";
+      error.textContent = "Error: this browser can't record audio. Try Chrome or Safari, or type your explanation instead.";
       return;
     }
     let stream;
@@ -483,6 +508,18 @@
 
   checkStatus();
   setInterval(checkStatus, 5000);
+
+  // ---- "Open on your phone": QR code, shown on the laptop only, when phone access is on ----
+  (async () => {
+    if (!["127.0.0.1", "localhost"].includes(location.hostname)) return;   // already on the phone
+    try {
+      const p = await (await fetch("/api/phone")).json();
+      if (!p.url) return;
+      $("phoneUrl").textContent = p.url;
+      if (p.svg) $("phoneQr").innerHTML = p.svg;
+      $("phone").hidden = false;
+    } catch (e) { /* no phone access: nothing to show */ }
+  })();
 </script>
 </body>
 </html>

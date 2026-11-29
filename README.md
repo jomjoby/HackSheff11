@@ -72,6 +72,24 @@ committed.
 Go to <http://127.0.0.1:8000>. The status line at the top shows whether the board, the model
 and the voice are connected. `http://127.0.0.1:8000/led-test` lets you try each LED face state.
 
+### Using it from your phone
+
+The phone must be on the same Wi-Fi as the laptop, or the laptop on the phone's hotspot.
+
+```sh
+python poc_server.py --phone
+```
+
+This listens on the network (`HOST=0.0.0.0`) and adds https on port 8443 with a self-signed
+certificate (`HTTPS=1`). Phone browsers only allow the microphone over https. The terminal and the page
+(under "Open on your phone") show the address, for example `https://192.168.1.20:8443`, and a QR code.
+The laptop keeps using `http://127.0.0.1:8000`.
+
+The certificate is made once in `cert/`, which git ignores, and is remade if the laptop's IP changes.
+The first time, the phone warns that the connection isn't private. Accept it once: in Chrome,
+tap **Advanced**, then **Proceed to …**; in Safari, tap **Show Details**, then **visit this website**.
+You can also set the options separately: `HOST`, `PORT`, `HTTPS`, `HTTPS_PORT`.
+
 ## Files
 
 - `poc_server.py`: the laptop web server. It does marking (via llama-server on the board),

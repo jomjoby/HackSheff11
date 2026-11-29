@@ -5,7 +5,10 @@ import os
 import queue
 import random
 import re
+import socket
+import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -291,7 +294,7 @@ EXAMPLE = (
     "and chlorophyll is red.\n"
     "Reply:\n"
     "Covered: 1, 3\n"
-    "Mistakes: Chlorophyll is green, not red.\n"
+    "Mistake: student said chlorophyll is red | correct: chlorophyll is green\n"
     "\n"
     "Example:\n"
     "Points:\n"
@@ -300,7 +303,7 @@ EXAMPLE = (
     "Student Explanation: Deserts are places where it rains a lot, like the Sahara in South America.\n"
     "Reply:\n"
     "Covered: None\n"
-    "Mistakes: The Sahara is in North Africa, not South America, and deserts get very little rain.\n"
+    "Mistake: student said the Sahara is in South America | correct: the Sahara is in North Africa\n"
 )
 
 
@@ -529,6 +532,32 @@ KEY_POINTS_CACHE = {}      # sha256 of the FULL note text -> (points, groups)
 MIN_POINT_WORDS = 4        # sentences shorter than this are dropped
 
 
+# "<Topic> describes / refers to / is about / is the study of ..." only says what the topic is.
+INTRO_RE = re.compile(
+    r"^\s*(?:\w+[\s'-]+){0,5}?(?:describes|refers to|is about|are about|explains|looks at|covers|"
+    r"is the (?:study|name|term|word) (?:of|for|given to)|is a (?:term|name|word) (?:for|given to)|"
+    r"is (?:a|an|the) (?:topic|subject) (?:of|about|that))\b", re.IGNORECASE)
+# Words that still make it a real fact even after an intro verb ("... explains why rain falls" is not).
+INTRO_ONLY_WORDS = {"how", "what", "the", "a", "an", "way", "ways", "process", "processes", "around", "about",
+                    "earth", "world", "planet", "it", "things", "something", "topic", "idea", "ideas", "in", "of"}
+
+
+def is_intro_sentence(sentence):
+    """True for a sentence that only introduces the topic, e.g. "The water cycle describes how water
+    moves around the Earth." Not for one with a real fact or step ("Photosynthesis is how plants
+    make glucose from carbon dioxide and water" is kept: it doesn't use an intro verb)."""
+    m = INTRO_RE.match(sentence)
+    if not m:
+        return False
+    subject = {w.lower() for w in re.findall(r"[A-Za-z]+", sentence[:m.start()] + sentence[:m.end()])}
+    rest = [w.lower() for w in re.findall(r"[A-Za-z]+", sentence[m.end():])]
+    # What's left after the intro verb: drop filler and the topic's own words ("water" in "the water cycle").
+    content = [w for w in rest if w not in INTRO_ONLY_WORDS and w not in STOPWORDS and w not in GENERIC_WORDS
+               and _stem(w) not in {_stem(s) for s in subject} and w not in {"move", "moves", "moving", "works",
+                                                                               "work", "happens", "happen"}]
+    return len(content) <= 1
+
+
 def make_key_points(text):
     """Instant, no AI: reference text -> up to 10 distinct key points to mark against.
     Returns (points, groups): points split from one sentence share a group (shown as 3a / 3b)."""
@@ -543,6 +572,9 @@ def make_key_points(text):
                 key = " ".join(words)
                 if len(words) < MIN_POINT_WORDS or key in seen:
                     continue                   # too short, or a duplicate (ignoring case and punctuation)
+                if is_intro_sentence(sentence):
+                    log(f"[points] skipped intro sentence: {sentence!r}")
+                    continue                   # only says what the topic is, no fact to mark
                 seen.add(key)
                 parts.append(sentence)
             if not parts:
@@ -612,15 +644,121 @@ def parse_reply(text, n):
     """Read the Covered / Mistakes lines from the model's reply."""
     fields = {}
     for line in text.splitlines():
-        m = re.match(r"\s*\**\s*(covered|mistakes)\s*\**\s*:\s*(.*)", line, re.IGNORECASE)
-        if m and m.group(1).lower() not in fields:
-            fields[m.group(1).lower()] = m.group(2).strip().strip("*").strip()
+        m = re.match(r"\s*\**\s*(covered|mistakes?)\s*\**\s*:\s*(.*)", line, re.IGNORECASE)
+        key = m and ("covered" if m.group(1).lower() == "covered" else "mistake")
+        if m and key not in fields:
+            fields[key] = m.group(2).strip().strip("*").strip()
 
     covered = sorted({int(x) for x in re.findall(r"\d+", fields.get("covered", "")) if 1 <= int(x) <= n})
-    mistakes = first_sentence(fields.get("mistakes", ""))
+    mistakes = fields.get("mistake", "").strip()
     if is_none(mistakes):
         mistakes = None
     return covered, mistakes
+
+
+MISTAKE_RE = re.compile(r"^\s*(?:the\s+)?student\s+said\s*:?\s*(?P<said>.+?)\s*\|\s*correct\s*:?\s*(?P<right>.+?)\s*$",
+                        re.IGNORECASE)
+
+
+def check_model_mistake(mistake, explanation, points):
+    """Model reply "student said <X> | correct: <Y>" -> "You said X, but it should be that Y", or None.
+    Kept only if X really comes from the student: at least half of its key words (not the topic)
+    are in the explanation. A bare sentence (e.g. a reference sentence on its own) is never used."""
+    if not mistake:
+        return None
+    m = MISTAKE_RE.match(mistake)
+    if not m:
+        log(f"[mistake] dropped (not in the 'student said ... | correct: ...' format): {mistake!r}")
+        return None
+    said = m.group("said").strip().strip("\"'").rstrip(".!? ")
+    right = m.group("right").strip().strip("\"'").rstrip(".!? ")
+    keys = key_stems(said) - topic_stems(points)
+    if not keys or not right or len(keys & key_stems(explanation)) * 2 < len(keys):
+        log(f"[mistake] dropped: the student never said {said!r}")
+        return None
+    return you_said(said, right)
+
+
+def you_said(said, right):
+    """"You said X, but it should be that Y." (first letters lower-cased, no full stops)."""
+    said = _lower_first(said.strip().rstrip(".!? "), KNOWN_NAMES)
+    right = _lower_first(right.strip().rstrip(".!? "), KNOWN_NAMES)
+    if not right.lower().startswith("that "):
+        right = "that " + right
+    return f"You said {said}, but it should be {right}"
+
+
+# Opposite pairs for the contradiction check: (one side, other side), with their word forms.
+OPPOSITES = [
+    ("heat heats heated heating hot hotter warm warms warmed warming warmer",
+     "cool cools cooled cooling cooler cold colder"),
+    ("rise rises rising rose", "fall falls falling fell sink sinks sinking sank"),
+    ("increase increases increased increasing", "decrease decreases decreased decreasing"),
+    ("absorb absorbs absorbed absorbing", "release releases released releasing"),
+    ("gain gains gained gaining", "lose loses lost losing"),
+    ("more", "less fewer"),
+    ("up", "down"),
+    ("before", "after"),
+    ("expand expands expanded expanding", "contract contracts contracted contracting"),
+    ("inhale inhales inhaled inhaling", "exhale exhales exhaled exhaling"),
+    ("positive", "negative"),
+]
+OPPOSITE_SIDE = {}
+for _n, (_a, _b) in enumerate(OPPOSITES):
+    for _w in _a.split():
+        OPPOSITE_SIDE[_w] = (_n, 0)
+    for _w in _b.split():
+        OPPOSITE_SIDE[_w] = (_n, 1)
+CONTRADICTION_MIN_SHARED = 2   # a student sentence must share this many key words with a point
+
+
+def _sides(text):
+    """{pair number: {sides used}} for the opposite words in a text."""
+    found = {}
+    for w in re.findall(r"[a-z]+", text.lower()):
+        if w in OPPOSITE_SIDE:
+            n, side = OPPOSITE_SIDE[w]
+            found.setdefault(n, set()).add(side)
+    return found
+
+
+def student_sentence_about(points, i, explanation):
+    """The student's sentence that best matches point i (shares the most key words), or None."""
+    topic = topic_stems(points)
+    keys = key_stems(points[i - 1]) - topic
+    best, best_n = None, 0
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", explanation):
+        n = len((key_stems(sentence) - topic) & keys)
+        if n > best_n:
+            best, best_n = sentence.strip(), n
+    return best
+
+
+def find_contradiction(points, explanation):
+    """Deterministic: for each student sentence, take the reference point it matches best (shared key
+    words, ignoring the topic and the opposite words themselves). If the student uses one word of an
+    opposite pair (heats) and that point uses the other (cools), it's a mistake.
+    Returns (point number, "You said X, but it should be that Y") or (None, None)."""
+    topic = topic_stems(points)
+    opposite_keys = {word_key(w) for w in OPPOSITE_SIDE}
+    point_keys = [key_stems(p) - topic - opposite_keys for p in points]
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", explanation):
+        sentence = sentence.strip()
+        said_keys = key_stems(sentence) - topic - opposite_keys
+        if not sentence or not said_keys:
+            continue
+        shared = [len(said_keys & k) for k in point_keys]
+        best = max(range(len(points)), key=lambda j: shared[j])
+        if shared[best] < CONTRADICTION_MIN_SHARED:
+            continue
+        mine, theirs = _sides(sentence), _sides(points[best])
+        for n, sides in mine.items():
+            other = theirs.get(n, set())
+            if len(sides) == 1 and len(other) == 1 and sides != other:
+                i = best + 1
+                log(f"[mistake] contradiction with point {i}: student {sorted(mine[n])} vs notes {sorted(other)}")
+                return i, you_said(sentence, as_that_clause(points[best], pronoun_candidates(points, i)))
+    return None, None
 
 
 # Names that keep their capital even when the notes only use them at the start of a sentence.
@@ -746,16 +884,16 @@ def board(task):
         _board_lock.release()
 
 def coverage_words(covered, total):
-    """How much was covered, in words (no exact counts)."""
-    if total and covered == total:
-        return "all of the key points"
-    if total >= 3 and covered == total - 1:
-        return "nearly all of the key points"
+    """How much was covered, in words (no exact counts), from the real share of points covered."""
     share = covered / total if total else 0
-    if share > 0.6:
+    if share >= 1:
+        return "all of the key points"
+    if share >= 0.8:
+        return "nearly all of the key points"
+    if share >= 0.6:
         return "most of the key points"
-    if share >= 0.35:
-        return "some of the key points"
+    if share >= 0.4:
+        return "about half of the key points"
     if share > 0:
         return "a few of the key points"
     return "none of the key points yet"
@@ -821,9 +959,12 @@ def build_feedback(points, covered, mistakes, groups=None, wrong=None, explanati
         parts.append(f"{lead} {clause(i)}.")
     if len(missed_ids) > len(MISSED_LEADS):
         parts.append("There are a couple of other points in your notes worth looking at too.")
-    to_add = len(missed_ids) + (1 if wrong else 0)
-    parts.append(f"Next time, try adding {'this' if to_add == 1 else 'these'} and explain it again." if to_add
-                 else random.choice(NEXT_STEPS_ALL_COVERED))
+    if missed_ids:                             # "this" when only one missed point is listed
+        parts.append(f"Next time, try adding {'this' if len(missed_ids) == 1 else 'these'} and explain it again.")
+    elif mistakes:
+        parts.append("Next time, fix this and explain it again.")
+    else:
+        parts.append(random.choice(NEXT_STEPS_ALL_COVERED))
     summary = " ".join(parts)
 
     spoken = [summary]                         # the score and the checklist aren't read out
@@ -924,6 +1065,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/status":
             self.send_json(200, board_status())
+            return
+        if self.path == "/api/phone":
+            self.send_json(200, PHONE)          # {"url", "svg"} when phones can connect, else {}
             return
         try:
             if self.path == "/":
@@ -1026,8 +1170,9 @@ class Handler(BaseHTTPRequestHandler):
             "Check which numbered points the Student Explanation covers.\n"
             "Reply with EXACTLY these two lines and nothing else:\n"
             "Covered: <numbers of the points the student explained, e.g. 1, 3, or None>\n"
-            "Mistakes: <one short sentence about anything the student says that CONTRADICTS the "
-            "notes (wrong place, wrong amount, opposite claim), or None>\n"
+            "Mistake: student said <the student's wrong claim, in their words> | correct: <the right "
+            "version from the notes>   (only for something the student says that CONTRADICTS the notes: "
+            "wrong place, wrong amount, opposite claim; otherwise write: Mistake: None)\n"
             "A point is NOT covered if the student says something that contradicts it.\n"
             "A point counts as covered if the student explains the same idea in their own words. "
             "Different wording is fine.\n\n"
@@ -1041,7 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
         led("thinking", "marking started")
         with board("marking"):                 # one marking request on the board at a time
             try:
-                text = ask_llm(prompt, max_tokens=50, temperature=0)   # same answer every time; room for a mistake
+                text = ask_llm(prompt, max_tokens=80, temperature=0)   # same answer every time; room for a mistake
             except urllib.error.HTTPError as exc:
                 led("idle", "llama-server error")
                 detail = exc.read().decode("utf-8", "replace")
@@ -1059,13 +1204,28 @@ class Handler(BaseHTTPRequestHandler):
             model_covered, mistakes = parse_reply(text, len(points))
             covered = keyword_check(points, model_covered, explanation)
             log(f"[mark] model said covered {model_covered}, after word checks {covered}")
+            # One mistake at most (one -2 penalty), best evidence first:
+            # 1. an opposite word (heats vs cools), 2. a yes/no check that found the student saying something
+            # different, 3. the model's own "student said ... | correct: ..." if the student really said it.
+            model_mistake = check_model_mistake(mistakes, explanation, points)
+            det_point, det_text = find_contradiction(points, explanation)
+            if det_point in covered:
+                covered.remove(det_point)          # contradicted: no need to spend a yes/no check on it
             covered, wrong = verify_covered(
                 points, covered, explanation,
                 lambda p: ask_llm(p, max_tokens=3, temperature=0, timeout=60))
-            if wrong and not mistakes:
-                mistakes = as_that_clause(points[wrong - 1], pronoun_candidates(points, wrong))
-            if wrong or covered != sorted(covered):
-                log(f"[mark] after yes/no checks: covered {covered}, mistake {mistakes!r}")
+            if det_point:
+                wrong, mistakes = det_point, det_text
+            elif wrong:
+                said = student_sentence_about(points, wrong, explanation)
+                mistakes = (you_said(said, as_that_clause(points[wrong - 1], pronoun_candidates(points, wrong)))
+                            if said else model_mistake)
+            else:
+                mistakes = model_mistake
+            if wrong in covered:
+                covered.remove(wrong)              # a contradicted point isn't covered
+            if wrong or mistakes:
+                log(f"[mark] after checks: covered {covered}, mistake {mistakes!r}")
 
         led("marking", "score ready")
         self.send_json(200, build_feedback(points, covered, mistakes, groups, wrong, explanation))
@@ -1159,8 +1319,144 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+# ---------- Using the app from a phone on the same Wi-Fi / hotspot ----------
+#   HOST=0.0.0.0   listen on the network too (default 127.0.0.1: this laptop only)
+#   HTTPS=1        also serve https on HTTPS_PORT (default 8443) with a self-signed certificate,
+#                  because phone browsers only allow the microphone on https
+#   python poc_server.py --phone   is short for HOST=0.0.0.0 HTTPS=1
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "8000"))
+HTTPS = os.environ.get("HTTPS", "").lower() in ("1", "true", "yes", "on")
+HTTPS_PORT = int(os.environ.get("HTTPS_PORT", "8443"))
+CERT_DIR = os.path.join(HERE, "cert")         # ignored by git
+PHONE = {}                                    # what /api/phone returns (filled in at startup)
+
+
+def local_ip():
+    """This laptop's address on the Wi-Fi / hotspot. Connecting a UDP socket sends no packets;
+    it only asks Windows which network interface would be used."""
+    for target in ("10.255.255.255", "192.168.255.255"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((target, 1))
+                ip = s.getsockname()[0]
+                if not ip.startswith("127."):
+                    return ip
+        except OSError:
+            pass
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        return None if ip.startswith("127.") else ip
+    except OSError:
+        return None
+
+
+def ensure_cert(ip):
+    """Self-signed certificate for localhost + this laptop's IP, made once and remade only
+    if the IP changes (e.g. a different hotspot). Returns (cert_path, key_path)."""
+    cert, key, ips_file = (os.path.join(CERT_DIR, n) for n in ("cert.pem", "key.pem", "ips.txt"))
+    ips = sorted({"127.0.0.1", ip} - {None})
+    try:
+        if os.path.exists(cert) and os.path.exists(key) and open(ips_file).read().split() == ips:
+            return cert, key
+    except OSError:
+        pass
+    os.makedirs(CERT_DIR, exist_ok=True)
+    try:
+        import datetime
+        import ipaddress
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import NameOID
+    except ImportError:
+        sys.exit("HTTPS needs the cryptography package. Run:  pip install cryptography")
+    pkey = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Pocket Professor (local)")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    alt = [x509.DNSName("localhost")] + [x509.IPAddress(ipaddress.ip_address(a)) for a in ips]
+    certificate = (x509.CertificateBuilder()
+                   .subject_name(name).issuer_name(name).public_key(pkey.public_key())
+                   .serial_number(x509.random_serial_number())
+                   .not_valid_before(now - datetime.timedelta(days=1))
+                   .not_valid_after(now + datetime.timedelta(days=825))
+                   .add_extension(x509.SubjectAlternativeName(alt), critical=False)
+                   .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                   .sign(pkey, hashes.SHA256()))
+    with open(key, "wb") as f:
+        f.write(pkey.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                   serialization.NoEncryption()))
+    with open(cert, "wb") as f:
+        f.write(certificate.public_bytes(serialization.Encoding.PEM))
+    with open(ips_file, "w") as f:
+        f.write(" ".join(ips))
+    print(f"Made a self-signed certificate for {', '.join(ips)} in {CERT_DIR}")
+    return cert, key
+
+
+def print_qr(url):
+    """QR code in the terminal (needs `pip install segno`); returns an SVG of it for the page."""
+    try:
+        import segno
+    except ImportError:
+        print("  (pip install segno to get a QR code here and on the page)")
+        return None
+    qr = segno.make(url, error="m")
+    if os.name == "nt":
+        os.system("")                          # turns on colour codes in older Windows consoles
+    try:
+        qr.terminal(border=2)
+    except Exception as exc:                   # e.g. output redirected to a file
+        print(f"  (couldn't draw the QR code in this terminal: {exc})")
+    return qr.svg_inline(scale=5, border=2, dark="#22272b", light="#f3efe6")
+
+
+class QuietServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # A phone that hasn't accepted the certificate yet just drops the connection: not an error.
+        if isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def https_server(host, port, cert, key):
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    server = QuietServer((host, port), Handler)
+    # The TLS handshake happens in each request's own thread, so one slow phone can't block the rest.
+    server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
+    return server
+
+
 if __name__ == "__main__":
+    if "--phone" in sys.argv[1:]:
+        HOST, HTTPS = "0.0.0.0", True
     threading.Thread(target=preload_stt, daemon=True).start()  # first Record click is then fast
     start_led()
-    print("running the server on http://127.0.0.1:8000")
-    ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+
+    servers = [QuietServer((HOST, PORT), Handler)]
+    print(f"running the server on http://127.0.0.1:{PORT}  (open this on the laptop)")
+    ip = local_ip() if HOST != "127.0.0.1" else None
+    if HTTPS:
+        cert, key = ensure_cert(ip)
+        servers.append(https_server(HOST, HTTPS_PORT, cert, key))
+        print(f"https is on:  https://127.0.0.1:{HTTPS_PORT}")
+    if HOST != "127.0.0.1":
+        if not ip:
+            print("Couldn't find this laptop's Wi-Fi address. Is it connected to Wi-Fi or a hotspot?")
+        else:
+            phone_url = f"https://{ip}:{HTTPS_PORT}" if HTTPS else f"http://{ip}:{PORT}"
+            print(f"\nOn your phone (same Wi-Fi / hotspot), open:  {phone_url}")
+            if not HTTPS:
+                print("  Note: phone browsers only allow the microphone on https. Use --phone (or HTTPS=1).")
+            PHONE.update(url=phone_url, svg=print_qr(phone_url))
+            print("Anyone on this network can open the page while it runs.\n")
+
+    for extra in servers[1:]:
+        threading.Thread(target=extra.serve_forever, daemon=True).start()
+    try:
+        servers[0].serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")

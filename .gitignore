@@ -3,3 +3,4 @@
 .env
 last_recording.webm
 __pycache__/
+cert/
