@@ -524,9 +524,20 @@ def verify_covered(points, covered, explanation, ask):
         covered.remove(i)
         rest = key_stems(points[i - 1]) - topic - {word_key(word)}
         if mistake is None and rest and len(rest & said) * 2 >= len(rest):
-            mistake = i
-            log(f"[verify] point {i}: the explanation says something different about it -> mistake")
+            # Only a contradiction if one student sentence is really ABOUT this point (at least 40% of its
+            # key words are in the point); sharing a couple of everyday words (see, sun) is not enough.
+            sentence = student_sentence_about(points, i, explanation) or ""
+            s_keys = key_stems(sentence) - topic
+            point_keys = key_stems(points[i - 1]) - topic
+            if s_keys and len(s_keys & point_keys) >= ABOUT_POINT_SHARE * len(s_keys):
+                mistake = i
+                log(f"[verify] point {i}: the explanation says something different about it -> mistake")
+            else:
+                log(f"[verify] point {i}: just not mentioned (no student sentence is about it) -> missed, no mistake")
     return covered, mistake
+
+
+ABOUT_POINT_SHARE = 0.4
 
 
 MAX_KEY_POINTS = 10
@@ -679,6 +690,31 @@ def check_model_mistake(mistake, explanation, points):
         log(f"[mistake] dropped: the student never said {said!r}")
         return None
     return you_said(said, right)
+
+
+YOU_SAID_RE = re.compile(r"^You said (?P<said>.+?), but it should be that (?P<right>.+)$", re.DOTALL)
+
+
+def mistake_is_shown(mistake, explanation, points):
+    """Final gate for every mistake: only "You said <X>, but it should be that <Y>" where at least half
+    of X's key words (not the topic) are in the student's explanation. Anything else - e.g. a bare
+    reference sentence - is dropped (and so costs no marks)."""
+    m = YOU_SAID_RE.match(mistake.strip())
+    if not m:
+        log(f"[mistake] dropped (not 'You said ..., but it should be that ...'): {mistake!r}")
+        return False
+    topic = topic_stems(points)
+    said = key_stems(m.group("said")) - topic
+    student = key_stems(explanation)
+    if not said or len(said & student) * 2 < len(said):
+        log(f"[mistake] dropped: the student never said {m.group('said')!r}")
+        return False
+    # A real mistake: the student said something that ISN'T in the right version (heats vs cools,
+    # North Pole vs equator). "You said <the reference sentence>, but it should be <the same>" is fake.
+    if not (said - key_stems(m.group("right"))) & student:
+        log(f"[mistake] dropped: nothing in {m.group('said')!r} differs from the right version")
+        return False
+    return True
 
 
 def you_said(said, right):
@@ -1226,6 +1262,8 @@ class Handler(BaseHTTPRequestHandler):
                 mistakes = model_mistake
             if wrong in covered:
                 covered.remove(wrong)              # a contradicted point isn't covered
+            if mistakes and not mistake_is_shown(mistakes, explanation, points):
+                mistakes, wrong = None, None       # no correction and no -2; the point stays in "missed"
             if wrong or mistakes:
                 log(f"[mark] after checks: covered {covered}, mistake {mistakes!r}")
 
